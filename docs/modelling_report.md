@@ -39,3 +39,30 @@ Every order receives its customer's segment: `orders_model.csv` has shape (4000,
 Run `python -m src.segments`. Outputs are `data/processed/customer_segments.csv`, `data/processed/orders_model.csv`, and `models/segmenter.pkl`; the pickle contains the fitted scaler, KMeans model, input feature names, and label/name mapping. Only load this locally generated trusted pickle. scikit-learn version: 1.9.1.
 
 Fitting segmentation on all customers before the supervised split is an assignment-mandated simplification, as is Part A's whole-dataset cleaning. It is unsupervised but still exposes held-out feature distributions; a production evaluation would fit these learned transformations on training data only. This exception does not apply to the predictive model's scaler.
+
+## Train-Test Split
+
+Part B, Task 2. The target is `refund_requested`, where 1 means a refund was requested. Predictions are intended **after delivery but before a refund complaint**: `actual_delivery_min`, `delay_min`, and `delay_ratio` require completed-delivery information.
+
+### Shared Split and Class Distribution
+
+`train_test_split(test_size=0.2, random_state=42, stratify=y)` produces 3200 training orders and 800 test orders. All subsequent models reuse `prepare_dataset()` and `split_dataset()`; no model selects a different split.
+
+| Set      |      Orders |   No refund (0) |   Refund (1) |   Refund percentage |
+|:---------|------------:|----------------:|-------------:|--------------------:|
+| Training | 3200.000000 |     2858.000000 |   342.000000 |           10.687500 |
+| Testing  |  800.000000 |      715.000000 |    85.000000 |           10.625000 |
+
+The split is by order, so a customer may occur in both sets; this is not an evaluation on entirely unseen customers. Original row indices are retained. `prepare_dataset()` returns separate metadata containing `order_id`, `customer_id`, and the original `city_tier`, aligned by those indices for later fairness evaluation.
+
+### Explicit Model Inputs
+
+The model matrix has 36 columns. `segment` is one-hot encoded using the complete, ordered categories saved in `segmenter.pkl`, so subsets retain the same columns. The remaining columns are explicitly listed in `MODEL_FEATURES`:
+
+`order_hour`, `items_count`, `order_value_inr`, `delivery_distance_km`, `promised_eta_min`, `actual_delivery_min`, `restaurant_rating`, `customer_age`, `customer_tenure_days`, `orders_last_90d`, `avg_order_value_inr`, `is_high_value_order`, `order_month`, `order_dayofweek`, `is_weekend`, `delay_min`, `delay_ratio`, `value_per_item`, `membership_level_code`, `city_tier_Metro`, `city_tier_Tier-2`, `cuisine_category_North Indian`, `cuisine_category_South Indian`, `cuisine_category_Biryani`, `cuisine_category_Fast Food`, `cuisine_category_Desserts`, `cuisine_category_Chinese`, `payment_mode_UPI`, `payment_mode_Card`, `payment_mode_Cash on Delivery`, `payment_mode_Wallet`, `weather_Clear`, `weather_Rain`, `segment_Frequent loyal customers`, `segment_High-value regulars`, `segment_Occasional newer customers`
+
+Identifiers, `refund_requested`, `order_date`, `city`, raw categorical strings, and `distance_band` are excluded. Encoded membership and nominal categories are used instead of their raw strings; numeric distance already represents `distance_band`. The target and metadata remain separate from model inputs.
+
+No modelling scaler is fitted during dataset preparation or splitting. The classifier's preprocessing must be fitted on training rows only; whole-dataset cleaning and customer segmentation remain the documented assignment simplifications.
+
+Reproduce with `python -m src.train` after `python -m src.segments`.
