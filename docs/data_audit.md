@@ -183,3 +183,52 @@ All outliers and their original order values are kept. Unusually large orders ca
 Calculating cleaning statistics on the entire deduplicated dataset is a known simplification of this assignment. For later predictive modeling, fit medians and IQR fences on the training data only and apply them unchanged to validation and test data to avoid data leakage.
 
 Reproduce with `python -m src.data --clean`. The cleaned data is saved to `data/processed/orders_clean.csv` without an index; dates are stored as ISO date strings in CSV and remain datetime values in the returned DataFrame.
+
+## Feature Engineering
+
+Part A, Task 6. `build_features(df)` copies the cleaned orders and retains all original columns, including `order_id`, `customer_id`, and `refund_requested` when present. The target is optional, so the same function supports a single order for prediction.
+
+| Measure | Result |
+|---|---:|
+| Input shape (rows, columns) | (4000, 22) |
+| Final dataset shape (rows, columns) | (4000, 44) |
+| New feature columns | 22 |
+| Missing values after feature engineering | 0 |
+
+### Feature Definitions
+
+`order_date` is converted from the cleaned CSV's ISO date strings to datetime; datetime inputs are also supported.
+
+| Feature | Definition |
+|---|---|
+| order_month | Calendar month, from 1 to 12. |
+| order_dayofweek | Day of the week, Monday = 0 through Sunday = 6. |
+| is_weekend | Boolean: True for Saturday or Sunday. |
+| delay_min | actual_delivery_min - promised_eta_min; negative values represent early deliveries and are retained. |
+| delay_ratio | delay_min / promised_eta_min, retaining negative ratios. |
+| value_per_item | order_value_inr / items_count. |
+| distance_band | Distance category created with pd.cut(): Short, Medium, or Long. |
+| membership_level_code | Explicit ordinal mapping: Basic = 0, Silver = 1, Gold = 2. |
+
+Distance bin edges are negative infinity, 3, 6, and positive infinity, in kilometres. The right-inclusive bands are Short for distances <= 3, Medium for 3 < distance <= 6, and Long for distances > 6; every cleaned order has a band.
+
+Alphabetical encoding orders the labels as Basic, Gold, Silver, which would assign Gold a lower code than Silver. This contradicts the membership hierarchy, so the explicit mapping Basic = 0, Silver = 1, Gold = 2 is used.
+
+### One-Hot Encoding
+
+`pandas.get_dummies()` creates integer 0/1 columns while retaining the original categorical columns. Each column is 1 exactly when its category matches the order, so each group sums to one for the generator's categories. Fixed categories from the original generator keep the encoded columns and their order identical for the full dataset and a single order, including categories absent from that input.
+
+| Original column | New encoded feature columns |
+|---|---|
+| city_tier | `city_tier_Metro`, `city_tier_Tier-2` |
+| cuisine_category | `cuisine_category_North Indian`, `cuisine_category_South Indian`, `cuisine_category_Biryani`, `cuisine_category_Fast Food`, `cuisine_category_Desserts`, `cuisine_category_Chinese` |
+| payment_mode | `payment_mode_UPI`, `payment_mode_Card`, `payment_mode_Cash on Delivery`, `payment_mode_Wallet` |
+| weather | `weather_Clear`, `weather_Rain` |
+
+### Scaling and Assignment Simplifications
+
+No feature scaling is performed. For future modeling, fit scaling parameters only on training data and apply the fitted transformation unchanged to validation, test, and prediction data; fitting on the entire dataset would leak information about held-out data into training.
+
+Whole-dataset cleaning statistics and the assignment's planned use of whole-dataset customer segmentation statistics are known simplifications. Customer segmentation is not implemented in this task; for a leakage-safe predictive evaluation, learned preprocessing and segmentation statistics should be fitted only on training data.
+
+Reproduce with `python -m src.features`, which reads `data/processed/orders_clean.csv` and saves `data/processed/orders_features.csv` without a DataFrame index.
