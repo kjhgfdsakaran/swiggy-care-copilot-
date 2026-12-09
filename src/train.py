@@ -1,8 +1,11 @@
 """Train and compare refund classifiers. Run python -m src.train."""
 
 import argparse
+import hashlib
+import json
 import pickle
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import joblib
@@ -41,17 +44,24 @@ def prepare_dataset(orders, segment_categories):
         raise ValueError("Order IDs and row indices must be unique before splitting.")
     if not orders["refund_requested"].isin([0, 1]).all():
         raise ValueError("refund_requested must contain only 0 and 1.")
+    features = prepare_model_features(orders, segment_categories)
+    target = orders["refund_requested"].copy()
+    metadata = orders[["order_id", "customer_id", "city_tier"]].copy()
+    return features, target, metadata
+
+
+def prepare_model_features(orders, segment_categories):
+    """Use the same explicit predictors and segment categories for training and prediction."""
     if not orders["segment"].isin(segment_categories).all():
         raise ValueError("Every segment must match a category saved by the segmenter.")
     features = orders[MODEL_FEATURES].copy()
     segments = pd.Series(pd.Categorical(orders["segment"], categories=segment_categories),
                          index=orders.index, name="segment")
     features = pd.concat([features, pd.get_dummies(segments, prefix="segment", dtype=int)], axis=1)
-    if not np.isfinite(features).all().all():
+    if (not all(pd.api.types.is_numeric_dtype(dtype) for dtype in features.dtypes)
+            or not np.isfinite(features).all().all()):
         raise ValueError("Model features must be numeric, finite and nonmissing.")
-    target = orders["refund_requested"].copy()
-    metadata = orders[["order_id", "customer_id", "city_tier"]].copy()
-    return features, target, metadata
+    return features
 
 
 def split_dataset(features, target):
@@ -185,7 +195,7 @@ Part B, Task 6. Use the tuned **{champion_name}** champion's refund probabilitie
 
 Select **RISK_THRESHOLD = {threshold}**, with the lowest total cost of **INR {int(chosen['Total cost (INR)'])}** among the four candidates. It produces {int(chosen['FP'])} false positives and {int(chosen['FN'])} false negatives. If costs tie, choose the higher threshold. This is a discrete comparison of the four assignment thresholds, not a search for the globally cheapest possible cutoff.
 
-`python -m src.train` records the calculated numeric value in `src/predict.py`, preserving its other contents. The prediction API remains for Task B9; saved models still provide probabilities and retain their ordinary `predict()` behavior unless a caller explicitly applies this threshold.
+`python -m src.train` records the calculated numeric value in `src/predict.py`, preserving its other contents. The prediction API applies this threshold to batch risk flags; saved models still provide probabilities and retain their ordinary `predict()` behavior unless a caller explicitly applies this threshold.
 
 Selecting this threshold using the **test set is an assignment-mandated simplification**. Subsequent metrics and the selected cost on this same test set are not an independent evaluation of the chosen threshold and may be optimistic. A production workflow would select the threshold on separate validation data or training out-of-fold predictions, then evaluate once on untouched test data. Whole-dataset cleaning and segmentation remain the earlier documented simplifications.
 """
@@ -316,7 +326,7 @@ The best untuned model is **{best_untuned}**, selected by mean training CV ROC A
 
 The tuned champion is **{champion_name}**, selected only by the higher `best_score_` from the two searches ({searches[champion_name].best_score_:.6f}), and saved to `models/model_v2.pkl`. Test metrics do not influence either model choice. The assignment restricts the tuned champion choice to Random Forest and XGBoost; `model_v1` remains a separate untuned reference even if its CV score is higher.
 
-Both artifacts are fitted on training rows only and retain the same ordered feature names. Load these trusted local files with `joblib.load()` in the pinned environment. The full model registry and prediction API remain for Task B9. Reproduce training, search, selection and saving with `python -m src.train`.
+Both artifacts are fitted on training rows only and retain the same ordered feature names. Load these trusted local files with `joblib.load()` in the pinned environment. Task B9 documents the model registry and prediction API. Reproduce training, search, selection and saving with `python -m src.train`.
 """
     update_report(report_path, report)
     print(f"Updated {report_path}: saved untuned {best_untuned} and tuned champion {champion_name}.")
@@ -509,6 +519,58 @@ def run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path, rf_model
     )
 
 
+def write_model_registry(root, X_test, y_test):
+    provenance_path = root / "models/training_metadata.json"
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8")) if provenance_path.exists() else {}
+    rows = []
+    for version in ["v1", "v2"]:
+        path = root / f"models/model_{version}.pkl"
+        model = joblib.load(path)
+        recorded = provenance.get(version, {})
+        if recorded and recorded["sha256"] != hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"Training metadata does not match model_{version}.pkl.")
+        classifier = model.named_steps["classifier"] if isinstance(model, Pipeline) else model
+        keys = ["C", "solver", "max_iter"] if isinstance(classifier, LogisticRegression) else [
+            "n_estimators", "max_depth", "learning_rate", "subsample", "colsample_bytree"]
+        params = {key: classifier.get_params()[key] for key in keys}
+        metrics, _ = evaluate_model(model, X_test, y_test)
+        rows.append({"Version": version, "File": path.name, "Training data": "data/processed/orders_model.csv",
+                     "Model type": type(classifier).__name__, "Key hyperparameters": str(params),
+                     "Test ROC AUC": metrics["ROC AUC"], "Test F1": metrics["F1"],
+                     "Training date": recorded.get("training_date", "Not recorded")})
+    registry = pd.DataFrame(rows)
+    table = registry.to_markdown(index=False, floatfmt=".6f")
+    registry_text = f"""# Model registry
+
+{table}
+
+F1 uses each classifier's default **0.5 threshold**, matching Tasks B3-B5. The operational risk threshold remains 0.2; the separate Task B6 table reports F1 at that threshold. Both versions were selected using training cross-validation ROC AUC, never test metrics.
+
+Training dates are recorded in `training_metadata.json`, tied to artifact SHA-256 hashes. The initial dates come from the executed B5/B6 training session on 2026-12-09; commit `d0e3014` also records the initial saved artifacts. Future `python -m src.train` executions record their actual save date in Asia/Kolkata. Exact original training times were not recorded.
+
+`segmenter.pkl` separately contains the fitted customer scaler, KMeans, and category mapping; reproduce it with `python -m src.segments`. Load only these trusted local artifacts in the pinned environment. Regenerate this registry from saved models with `python -m src.train --analyze`.
+"""
+    (root / "models/model_registry.md").write_text(registry_text, encoding="utf-8")
+    update_report(root / "docs/modelling_report.md", f"""# Modelling report
+
+## Model Versioning
+
+{table}
+
+F1 above uses the default 0.5 threshold; operational batch flags use `RISK_THRESHOLD = 0.2`. See `models/model_registry.md` and hash-linked `training_metadata.json` for provenance. Both artifacts load successfully; no model was retrained to populate this registry.
+
+`load_model(version)` accepts `v1` or `v2`. `predict_one(order_dict)` returns a Python float from cleaned, target-free input. `predict_batch(input_csv, output_csv)` preserves order IDs and row order, returning `order_id`, `refund_probability`, and boolean `is_risky`. Both reuse Part A features, the training segment encoder, and exact saved feature order, without fitting transformations. Unknown customers and invalid or missing inputs are rejected. Models and customer assignments are cached per process; restart the process or clear the loader caches after replacing artifacts.
+
+## Known Limitations
+
+Whole-dataset cleaning and segmentation are assignment simplifications. The required order-level stratified split allows the same customer in both sets and does not measure performance on entirely unseen customers. Prediction requires actual delivery information and is intended after delivery, before a refund complaint.
+
+The cost threshold was selected using test outcomes, so its reported cost and subsequent fairness metrics on that set are not independent final estimates. The data are synthetic and do not represent verified real-world Swiggy behavior. Small group counts and correlated features limit fairness and importance conclusions; customer segment lookups cover only the saved customer population.
+""")
+    print(f"Updated {root / 'models/model_registry.md'}: verified v1 and v2 at threshold 0.5.")
+    return registry
+
+
 def main():
     parser = argparse.ArgumentParser(description="Train, tune, and interpret refund classifiers.")
     parser.add_argument(
@@ -531,6 +593,7 @@ def main():
         fairness, gaps = evaluate_fairness(y_test, champion.predict_proba(X_test)[:, 1],
                                            metadata.loc[X_test.index, "city_tier"], RISK_THRESHOLD)
         write_fairness_report(fairness, gaps, RISK_THRESHOLD, report_path)
+        write_model_registry(root, X_test, y_test)
         return
     write_split_report(X_train, X_test, y_train, y_test, report_path)
     baseline_predictions = np.zeros(len(y_test), dtype=int)
@@ -542,6 +605,11 @@ def main():
     write_comparison_report(models, comparison, report_path)
     searches = tune_models(models, X_train, y_train)
     best_untuned, champion_name = save_selected_models(models, comparison, searches, root / "models")
+    training_date = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    provenance = {version: {"training_date": training_date,
+                            "sha256": hashlib.sha256((root / f"models/model_{version}.pkl").read_bytes()).hexdigest()}
+                  for version in ["v1", "v2"]}
+    (root / "models/training_metadata.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     write_tuning_report(searches, X_test, y_test, best_untuned, champion_name,
                         comparison, report_path)
     champion = searches[champion_name].best_estimator_
@@ -552,6 +620,7 @@ def main():
     fairness, gaps = evaluate_fairness(y_test, champion.predict_proba(X_test)[:, 1],
                                        metadata.loc[X_test.index, "city_tier"], threshold)
     write_fairness_report(fairness, gaps, threshold, report_path)
+    write_model_registry(root, X_test, y_test)
 
 
 if __name__ == "__main__":
