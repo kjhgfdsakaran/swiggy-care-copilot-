@@ -1,6 +1,7 @@
 """Read, audit, and clean project orders."""
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -65,6 +66,31 @@ def audit_orders(df):
         },
         "refund_percentage_deduplicated": unique_rate,
     }
+
+
+def update_report(report_path, report):
+    """Replace supplied Markdown sections, preserving other headings and notes."""
+    report_path = Path(report_path)
+    heading_pattern = r"(?=^#{2,6} )"
+    generated = re.split(heading_pattern, report, flags=re.MULTILINE)
+    existing = (report_path.read_text(encoding="utf-8") if report_path.exists()
+                else generated[0] or "# Data Audit\n")
+    sections = re.split(heading_pattern, existing, flags=re.MULTILINE)
+    owned_headings = {section.partition("\n")[0] for section in generated[1:]}
+    headings = [section.partition("\n")[0] for section in sections]
+    insert_at = max((index + 1 for index, heading in enumerate(headings)
+                     if heading in owned_headings), default=len(sections))
+    # Insert backwards to keep missing generated sections in their intended order.
+    for section in reversed(generated[1:]):
+        heading = section.partition("\n")[0]
+        if heading in headings:
+            insert_at = headings.index(heading)
+            sections[insert_at] = section
+        else:
+            sections.insert(insert_at, section)
+            headings.insert(insert_at, heading)
+    report_path.write_text("\n\n".join(section.rstrip() for section in sections) + "\n",
+                           encoding="utf-8")
 
 
 def write_audit_report(orders_path, tickets_path, report_path):
