@@ -1,6 +1,6 @@
-import re
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -30,3 +30,30 @@ def test_all_900_tickets_are_cleaned_and_report_is_preserved(tmp_path):
     first = path.read_text(encoding='utf-8')
     text.write_cleaning_report(tickets, cleaned, path)
     assert first == path.read_text(encoding='utf-8') and first.startswith(note)
+
+
+def test_manual_tfidf_exact_formula_and_empty_documents():
+    corpus = ['a a b', 'a c', '']
+    assert text.tfidf_manual(corpus, 0, 'a') == pytest.approx(2 / 3 * np.log(3 / 2))
+    assert text.tfidf_manual(corpus, 0, 'b') == pytest.approx(1 / 3 * np.log(3))
+    assert text.tfidf_manual(corpus, 2, 'a') == 0
+    assert text.tfidf_manual(corpus, 0, 'absent') == 0
+    with pytest.raises(ValueError, match='doc_index'):
+        text.tfidf_manual(corpus, 3, 'a')
+
+
+def test_sparse_matrix_statistics_and_vectorization_report(tmp_path):
+    tickets = pd.read_csv(ROOT / 'data/raw/tickets.csv')
+    corpus = tickets.ticket_text.map(text.preprocess)
+    bow, tfidf, summary = text.describe_text_matrices(corpus)
+    for name, matrix in [('Bag of Words', bow), ('TF-IDF', tfidf)]:
+        total = matrix.shape[0] * matrix.shape[1]
+        assert matrix.shape[0] == 900
+        assert summary.loc[name, 'Vocabulary'] == matrix.shape[1]
+        assert summary.loc[name, 'Zero cells'] == total - matrix.nnz
+        assert summary.loc[name, 'Zero cells (%)'] == pytest.approx(100 * (total - matrix.nnz) / total)
+    path = tmp_path / 'report.md'
+    text.write_vectorization_report(tickets, corpus, summary, path)
+    first = path.read_text(encoding='utf-8')
+    text.write_vectorization_report(tickets, corpus, summary, path)
+    assert path.read_text(encoding='utf-8') == first

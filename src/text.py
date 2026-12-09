@@ -4,9 +4,10 @@ import re
 from pathlib import Path
 
 import nltk
+import numpy as np
 import pandas as pd
 from nltk.stem import PorterStemmer, WordNetLemmatizer
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+from sklearn.feature_extraction.text import CountVectorizer, ENGLISH_STOP_WORDS, TfidfVectorizer
 
 from src.data import update_report
 
@@ -31,6 +32,72 @@ def clean_text(s):
 
 def preprocess(s):
     return " ".join(STEMMER.stem(word) for word in clean_text(s).split() if word not in ENGLISH_STOP_WORDS)
+
+
+def tfidf_manual(corpus, doc_index, term):
+    if not 0 <= doc_index < len(corpus):
+        raise ValueError("doc_index must identify a document in the corpus.")
+    documents = [document.split() for document in corpus]
+    words = documents[doc_index]
+    if not words or term not in words:
+        return 0.0
+    document_frequency = sum(term in document for document in documents)
+    return float(words.count(term) / len(words) * np.log(len(documents) / document_frequency))
+
+
+def describe_text_matrices(corpus):
+    bow = CountVectorizer().fit_transform(corpus)
+    tfidf = TfidfVectorizer().fit_transform(corpus)
+    rows = []
+    for name, matrix in [("Bag of Words", bow), ("TF-IDF", tfidf)]:
+        cells = matrix.shape[0] * matrix.shape[1]
+        rows.append({"Representation": name, "Vocabulary": matrix.shape[1], "Shape": str(matrix.shape),
+                     "Zero cells": cells - matrix.nnz, "Zero cells (%)": 100 * (cells - matrix.nnz) / cells})
+    return bow, tfidf, pd.DataFrame(rows).set_index("Representation")
+
+
+def write_vectorization_report(tickets, corpus, summary, report_path):
+    selected = next(index for index, document in enumerate(corpus) if "refund" in document.split())
+    term = "refund"
+    words = corpus.iloc[selected].split()
+    count, total = words.count(term), len(words)
+    document_frequency = sum(term in document.split() for document in corpus)
+    tf, idf = count / total, np.log(len(corpus) / document_frequency)
+    top_terms = pd.DataFrame([{"Term": word, "Manual TF-IDF": tfidf_manual(corpus, selected, word)}
+                              for word in sorted(set(words))]).sort_values("Manual TF-IDF", ascending=False).head(5)
+    report = f"""# Text report
+
+## Bag of Words
+
+CountVectorizer counts tokens in preprocessed tickets; zero cells are calculated as `rows * columns - matrix.nnz`, without densifying.
+
+{summary.loc[['Bag of Words']].to_markdown(floatfmt='.6f')}
+
+## TF-IDF
+
+{summary.loc[['TF-IDF']].to_markdown(floatfmt='.6f')}
+
+These whole-corpus matrices are descriptive exploration only. Classifier evaluation fits a separate vectorizer on training tickets.
+
+## Manual TF-IDF Calculation
+
+Ticket `{tickets.iloc[selected].ticket_id}`: {tickets.iloc[selected].ticket_text}
+
+Preprocessed: `{corpus.iloc[selected]}`
+
+Selected term: `{term}`. Count = {count}; total document terms = {total}; total documents = {len(corpus)}; documents containing the term = {document_frequency}.
+
+- TF = {count} / {total} = {tf:.8f}.
+- IDF = ln({len(corpus)} / {document_frequency}) = {idf:.8f}.
+- TF-IDF = TF x IDF = **{tfidf_manual(corpus, selected, term):.8f}**.
+
+The five highest manual scores in this ticket:
+
+{top_terms.to_markdown(index=False, floatfmt='.8f')}
+
+The manual formula uses relative term frequency and unsmoothed `ln(N / df)`, with no vector normalization. Default TfidfVectorizer uses raw counts, smoothed IDF with an added constant, and L2 normalization, so its values differ. An absent term or empty selected document returns 0; an invalid document index raises ValueError.
+"""
+    update_report(report_path, report)
 
 
 def write_cleaning_report(tickets, cleaned, report_path):
@@ -74,6 +141,9 @@ def main():
     tickets = pd.read_csv(ROOT / "data/raw/tickets.csv")
     cleaned = tickets.ticket_text.map(clean_text)
     write_cleaning_report(tickets, cleaned, ROOT / "docs/text_report.md")
+    corpus = tickets.ticket_text.map(preprocess)
+    _, _, summary = describe_text_matrices(corpus)
+    write_vectorization_report(tickets, corpus, summary, ROOT / "docs/text_report.md")
     print(f"Updated {ROOT / 'docs/text_report.md'}: cleaned {len(tickets)} tickets.")
 
 

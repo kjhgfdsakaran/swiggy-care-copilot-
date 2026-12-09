@@ -29,3 +29,43 @@ These words occur in the actual cleaned corpus. WordNet's default noun lemmatiza
 Porter stemming is a small, deterministic way to group related word forms for bag-of-words ticket classification without a tagging model. Its stems need not be dictionary words; lemmatization seeks dictionary forms and can benefit from part-of-speech context. Neither technique understands a complaint's meaning by itself. Stop-word removal can discard negation, so this is a documented simplification for the lexical classifier; sentence embeddings retain the lightly cleaned wording.
 
 Run `python -m src.text`. WordNet is downloaded once to the normal NLTK cache only for the report comparison; classification preprocessing does not need it.
+
+## Bag of Words
+
+CountVectorizer counts tokens in preprocessed tickets; zero cells are calculated as `rows * columns - matrix.nnz`, without densifying.
+
+| Representation   |   Vocabulary | Shape      |   Zero cells |   Zero cells (%) |
+|:-----------------|-------------:|:-----------|-------------:|-----------------:|
+| Bag of Words     |          170 | (900, 170) |       147072 |        96.125490 |
+
+## TF-IDF
+
+| Representation   |   Vocabulary | Shape      |   Zero cells |   Zero cells (%) |
+|:-----------------|-------------:|:-----------|-------------:|-----------------:|
+| TF-IDF           |          170 | (900, 170) |       147072 |        96.125490 |
+
+These whole-corpus matrices are descriptive exploration only. Classifier evaluation fits a separate vectorizer on training tickets.
+
+## Manual TF-IDF Calculation
+
+Ticket `T0545`: I was promised a refund but nothing has come back to my account, very disappointed!!!
+
+Preprocessed: `promis refund come account disappoint`
+
+Selected term: `refund`. Count = 1; total document terms = 5; total documents = 900; documents containing the term = 129.
+
+- TF = 1 / 5 = 0.20000000.
+- IDF = ln(900 / 129) = 1.94258236.
+- TF-IDF = TF x IDF = **0.38851647**.
+
+The five highest manual scores in this ticket:
+
+| Term       |   Manual TF-IDF |
+|:-----------|----------------:|
+| come       |      0.71670379 |
+| promis     |      0.56268214 |
+| account    |      0.52254800 |
+| disappoint |      0.50794298 |
+| refund     |      0.38851647 |
+
+The manual formula uses relative term frequency and unsmoothed `ln(N / df)`, with no vector normalization. Default TfidfVectorizer uses raw counts, smoothed IDF with an added constant, and L2 normalization, so its values differ. An absent term or empty selected document returns 0; an invalid document index raises ValueError.
