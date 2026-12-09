@@ -2,7 +2,7 @@
 
 ## Overview
 
-Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. Part A is complete: repository setup, synthetic data verification, audit, EDA, data cleaning, and feature engineering. Parts B to F remain pending.
+Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. Part A is complete: repository setup, synthetic data verification, audit, EDA, data cleaning, and feature engineering. Part B Tasks 1-3 add customer segmentation, a reusable train-test split, and baseline/logistic-regression evaluation. Tasks B4-B9 and Parts C-F remain pending.
 
 ## Setup
 
@@ -16,13 +16,15 @@ python -m pip install -r requirements.txt
 
 ## How to reproduce
 
-With the project virtual environment active, run Part A in this order using the supplied raw files:
+With the project virtual environment active, reproduce Part A and the completed Part B tasks in this order using the supplied raw files:
 
 ```powershell
 python -m src.data --audit
 python -m src.eda
 python -m src.data --clean
 python -m src.features
+python -m src.segments
+python -m src.train
 python -m pytest -q
 ```
 
@@ -54,7 +56,9 @@ Part A verification on 2026-12-09 found all supplied assignment reference values
 
 Cleaning produces 4,000 rows and 22 columns, with zero missing values and unique order IDs. Feature engineering produces 4,000 rows and 44 columns, also with zero missing values. EDA uses raw rows and flags 421 order-value outliers, while cleaning recalculates the IQR after deduplication and flags 410; this expected difference reflects the different inputs. The EDA summary now correctly distinguishes 648 outlier flags across four columns from the 604 distinct raw rows they affect.
 
-The verification suite has 21 passing tests. At verification, `main` had five descriptive commits; the final requirement of at least 15 descriptive commits across Parts A to F remains outstanding for later work. No commits or timestamps were fabricated, and verification did not create a commit or push.
+The initial Part A verification passed 21 tests. At verification, `main` had five descriptive commits; the final requirement of at least 15 descriptive commits across Parts A to F remains outstanding for later work. No commits or timestamps were fabricated, and verification did not create a commit or push.
+
+Part B writes `customer_segments.csv`, `orders_model.csv`, and `models/segmenter.pkl`; [the modelling report](docs/modelling_report.md) contains the actual clustering, split, baseline, and logistic-regression results. Prediction is intended after delivery but before a refund complaint. Segmentation uses the whole customer dataset as required by the assignment, while the logistic-regression scaler is fitted only on training orders.
 
 ## Repository layout
 
@@ -64,12 +68,15 @@ The verification suite has 21 passing tests. At verification, `main` had five de
 | `src/data.py` | CSV readers, raw-data audit, and cleaning. |
 | `src/eda.py` | Raw-data summaries, outliers, correlations, and refund rates. |
 | `src/features.py` | Reusable feature engineering and CSV output. |
+| `src/segments.py` | Unique-customer clustering, profiles, and saved segmenter. |
+| `src/train.py` | Shared stratified split, baseline, and logistic-regression evaluation. |
 | `data/raw/` | Only `orders.csv`, `tickets.csv`, and `policies.md`. |
-| `data/processed/` | Cleaned orders and engineered features. |
+| `data/processed/` | Cleaned orders, engineered features, customer segments, and modelling orders. |
 | `docs/` | Audit, EDA findings, and later-stage report placeholders. |
 | `tests/` | Data, EDA, and feature verification tests. |
-| `notebooks/`, `models/`, `prompts/` | Existing project directories for later stages. |
-| `app.py` and other `src/` modules | Existing placeholders for Parts B to F. |
+| `models/` | Fitted segmenter and artifact registry. |
+| `notebooks/`, `prompts/` | Existing project directories for later stages. |
+| `app.py` and other `src/` modules | Existing placeholders for later tasks. |
 
 ## Versions used
 
@@ -77,4 +84,5 @@ The verification suite has 21 passing tests. At verification, `main` had five de
 - NumPy: 2.5.5
 - pandas: 3.1.2
 - tabulate: 0.10.0; pytest: 9.2.0 (pinned in `requirements.txt`)
-- Implementation status: Part A complete and verified; Parts B to F pending.
+- scikit-learn: 1.9.1; all required transitive dependencies are also pinned in `requirements.txt`.
+- Implementation status: Part A and Part B Tasks 1-3 complete; Tasks B4-B9 and Parts C-F pending.

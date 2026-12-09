@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from src.train import MODEL_FEATURES, prepare_dataset, split_dataset, write_split_report
+from src.train import evaluate_model, train_model, write_evaluation_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,3 +74,70 @@ def test_split_report_preserves_existing_sections(dataset, tmp_path):
     assert first.startswith(existing)
     assert report_path.read_text(encoding="utf-8") == first
     assert first.count("## Train-Test Split\n") == 1
+
+
+@pytest.fixture(scope="module")
+def fitted_model(dataset):
+    orders, categories = dataset
+    features, target, _ = prepare_dataset(orders, categories)
+    X_train, X_test, y_train, y_test = split_dataset(features, target)
+    model = train_model(X_train, y_train)
+    return model, features, X_train, X_test, y_train, y_test
+
+
+def test_scaler_fits_only_training_rows_and_logistic_converges(fitted_model):
+    model, features, X_train, _, _, _ = fitted_model
+    scaler = model.named_steps["scaler"]
+    assert scaler.n_samples_seen_ == len(X_train) == 3200
+    np.testing.assert_allclose(scaler.mean_, X_train.mean().to_numpy(dtype=float))
+    np.testing.assert_allclose(scaler.var_, X_train.var(ddof=0).to_numpy(dtype=float))
+    assert not np.allclose(scaler.mean_, features.mean().to_numpy(dtype=float))
+    classifier = model.named_steps["classifier"]
+    assert classifier.random_state == 42
+    assert classifier.n_iter_.max() < classifier.max_iter
+
+
+def test_prediction_probabilities_and_evaluation_metrics(fitted_model):
+    model, _, _, X_test, _, y_test = fitted_model
+    probabilities = model.predict_proba(X_test)
+    assert probabilities.shape == (800, 2)
+    assert np.isfinite(probabilities).all()
+    assert ((probabilities >= 0) & (probabilities <= 1)).all()
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1)
+    metrics, matrix = evaluate_model(model, X_test, y_test)
+    assert set(metrics) == {"Accuracy", "Precision", "Recall", "F1", "ROC AUC"}
+    assert all(0 <= value <= 1 for value in metrics.values())
+    predictions = model.predict(X_test)
+    expected = [[int(((y_test == actual) & (predictions == predicted)).sum())
+                 for predicted in [0, 1]] for actual in [0, 1]]
+    np.testing.assert_array_equal(matrix.to_numpy(), expected)
+    assert matrix.to_numpy().sum() == len(y_test)
+    true_positive = expected[1][1]
+    assert metrics["Recall"] == pytest.approx(true_positive / int(y_test.sum()))
+    assert metrics["Accuracy"] == pytest.approx((expected[0][0] + true_positive) / len(y_test))
+
+
+def test_generic_training_and_evaluation_support_another_classifier(dataset):
+    from sklearn.dummy import DummyClassifier
+
+    orders, categories = dataset
+    features, target, _ = prepare_dataset(orders, categories)
+    X_train, X_test, y_train, y_test = split_dataset(features, target)
+    model = train_model(X_train, y_train, DummyClassifier(strategy="constant", constant=0))
+    metrics, matrix = evaluate_model(model, X_test, y_test)
+    assert metrics["Accuracy"] == pytest.approx((y_test == 0).mean())
+    assert metrics["Recall"] == metrics["F1"] == 0
+    assert matrix.iloc[1, 0] == y_test.sum()
+
+
+def test_evaluation_report_preserves_previous_sections(fitted_model, tmp_path):
+    model, _, _, X_test, _, y_test = fitted_model
+    metrics, matrix = evaluate_model(model, X_test, y_test)
+    report_path = tmp_path / "modelling_report.md"
+    original = "# Modelling report\n\n## Train-Test Split\n\nKeep the shared split.\n"
+    report_path.write_text(original, encoding="utf-8")
+    write_evaluation_report((y_test == 0).mean(), model, metrics, matrix, report_path)
+    first = report_path.read_text(encoding="utf-8")
+    write_evaluation_report((y_test == 0).mean(), model, metrics, matrix, report_path)
+    assert first.startswith(original)
+    assert report_path.read_text(encoding="utf-8") == first

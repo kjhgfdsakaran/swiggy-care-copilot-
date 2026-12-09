@@ -66,3 +66,44 @@ Identifiers, `refund_requested`, `order_date`, `city`, raw categorical strings, 
 No modelling scaler is fitted during dataset preparation or splitting. The classifier's preprocessing must be fitted on training rows only; whole-dataset cleaning and customer segmentation remain the documented assignment simplifications.
 
 Reproduce with `python -m src.train` after `python -m src.segments`.
+
+## Baseline and Logistic Regression
+
+Part B, Task 3. Both evaluations use the unchanged test set from Task 2.
+
+### Always-No-Refund Baseline
+
+|                  |   Test accuracy |
+|:-----------------|----------------:|
+| Always no refund |        0.893750 |
+
+Most orders do not request refunds, so predicting class 0 for every order achieves high accuracy by following the majority class. It misses every actual refund request, which is why accuracy alone hides poor minority-class performance.
+
+### Logistic Regression Setup
+
+The model is a scikit-learn `Pipeline` containing `StandardScaler` and `LogisticRegression(random_state=42, max_iter=2000)`, using the default L2 regularization (`C=1.0`) and `lbfgs` solver. The entire pipeline is fitted on only 3200 training rows, so its scaling means and variances never use the test rows. Optimization completed in 23 iterations.
+
+Predictions use the default 0.5 decision threshold. Precision, recall and F1 treat refund class 1 as positive; ROC AUC is calculated from `predict_proba()` probabilities for class 1, not from hard class predictions.
+
+### Logistic Regression Test Metrics
+
+|           |   Test value |
+|:----------|-------------:|
+| Accuracy  |     0.913750 |
+| Precision |     0.900000 |
+| Recall    |     0.211765 |
+| F1        |     0.342857 |
+| ROC AUC   |     0.790111 |
+
+### Logistic Regression Confusion Matrix
+
+Rows are actual classes; columns are predicted classes.
+
+|                  |   Predicted no refund |   Predicted refund |
+|:-----------------|----------------------:|-------------------:|
+| Actual no refund |                   713 |                  2 |
+| Actual refund    |                    67 |                 18 |
+
+No hyperparameter tuning, threshold optimization, or model selection based on test results has been performed. `train_model()` accepts another classifier and `evaluate_model()` works with binary classifiers offering `predict_proba()`, allowing later Random Forest and XGBoost tasks to reuse the same preparation, split and evaluation code. Tasks B4-B9 remain pending.
+
+Reproduce with `python -m src.train`. The train-only modelling scaler is distinct from the whole-dataset segmentation scaler required by Task 1.
