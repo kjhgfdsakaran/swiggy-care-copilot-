@@ -171,3 +171,58 @@ Select **RISK_THRESHOLD = 0.2**, with the lowest total cost of **INR 6465** amon
 `python -m src.train` records the calculated numeric value in `src/predict.py`, preserving its other contents. The prediction API remains for Task B9; saved models still provide probabilities and retain their ordinary `predict()` behavior unless a caller explicitly applies this threshold.
 
 Selecting this threshold using the **test set is an assignment-mandated simplification**. Subsequent metrics and the selected cost on this same test set are not an independent evaluation of the chosen threshold and may be optimistic. A production workflow would select the threshold on separate validation data or training out-of-fold predictions, then evaluate once on untouched test data. Whole-dataset cleaning and segmentation remain the earlier documented simplifications.
+
+## L1 and L2 Regularization
+
+Part B, Task 7. Two Logistic Regression pipelines (`StandardScaler` followed by `LogisticRegression`) are fitted only on the 3,200 training orders using `C=1.0`, `random_state=42`, `max_iter=2000`, and `solver="liblinear"`. In scikit-learn 1.9.1, `l1_ratio=1.0` specifies L1 (Lasso-style) regularization and `l1_ratio=0.0` specifies L2 (Ridge-style) regularization.
+
+| Regularization   | Solver    |   C |   Total coefficients |   Zero coefficients |
+|:-----------------|:----------|----:|---------------------:|--------------------:|
+| L1               | liblinear | 1.0 |                   36 |                   8 |
+| L2               | liblinear | 1.0 |                   36 |                   0 |
+
+Features with coefficients equal to zero under L1 (8 of 36): `delivery_distance_km`, `promised_eta_min`, `value_per_item`, `cuisine_category_North Indian`, `payment_mode_Card`, `payment_mode_Wallet`, `segment_Frequent loyal customers`, `segment_High-value regulars`.
+
+In simple terms, L1 regularization penalizes the absolute size of weights and can push less helpful or redundant feature weights all the way to zero, acting like built-in feature selection. L2 regularization penalizes the squared size of weights, shrinking all weights smoothly toward zero and sharing weight across correlated features without turning them completely off.
+
+## Random Forest OOB Score
+
+The untuned Random Forest (`n_estimators=100`, `oob_score=True`, `random_state=42`, `n_jobs=1`) fitted on the training orders achieves an out-of-bag (OOB) accuracy score of **0.903125**. Each training order is evaluated only by trees whose bootstrap sample left that order out.
+
+## Feature Importance
+
+The ten most important features by training-set mean decrease in impurity (`feature_importances_`):
+
+| Feature              |   Impurity importance |
+|:---------------------|----------------------:|
+| delay_ratio          |              0.110142 |
+| delay_min            |              0.101793 |
+| actual_delivery_min  |              0.090322 |
+| order_value_inr      |              0.058014 |
+| value_per_item       |              0.057493 |
+| avg_order_value_inr  |              0.055602 |
+| delivery_distance_km |              0.054420 |
+| customer_tenure_days |              0.054019 |
+| restaurant_rating    |              0.053465 |
+| promised_eta_min     |              0.047796 |
+
+## Permutation Importance
+
+Test-set permutation importance (`scoring="roc_auc"`, `random_state=42`, `n_repeats=10`) evaluated on the unchanged 800 test orders for the same ten impurity-ranked features:
+
+| Feature              |   Permutation AUC mean |   Permutation AUC std |
+|:---------------------|-----------------------:|----------------------:|
+| delay_ratio          |               0.019205 |              0.014763 |
+| delay_min            |               0.034202 |              0.015688 |
+| actual_delivery_min  |               0.014094 |              0.005286 |
+| order_value_inr      |              -0.000829 |              0.008051 |
+| value_per_item       |              -0.006902 |              0.008687 |
+| avg_order_value_inr  |               0.002093 |              0.008655 |
+| delivery_distance_km |              -0.000419 |              0.011946 |
+| customer_tenure_days |              -0.002673 |              0.005923 |
+| restaurant_rating    |               0.021710 |              0.011882 |
+| promised_eta_min     |              -0.008424 |              0.006883 |
+
+The strong positive permutation drop for delivery delay (`delay_min`, `delay_ratio`, `actual_delivery_min`) and `restaurant_rating` makes clear business sense because late deliveries and poor restaurant quality directly trigger customer refund complaints. Meanwhile, several high-ranking impurity features—such as order value, distance, tenure, and promised ETA—split continuous values frequently in training trees without adding consistent held-out ROC AUC on the test set.
+
+Among those ten features, `order_value_inr`, `value_per_item`, `avg_order_value_inr`, `delivery_distance_km`, `customer_tenure_days`, `promised_eta_min` show near-zero or negative mean permutation importance (with standard deviations comparable to or exceeding their means); across all 36 features, 27 features have permutation AUC mean at or below 0.0025, including most one-hot categorical indicators (`city_tier_*`, `weather_*`, `segment_*`, `payment_mode_*`, most `cuisine_category_*`), `is_high_value_order`, `membership_level_code`, `order_month`, `items_count`, `order_dayofweek`, and `order_hour`. Small or negative permutation importance does **not** prove a feature is useless: correlated predictors (for example `promised_eta_min`, `actual_delivery_min`, and `delay_min`) share information when only one column is shuffled, unrestricted trees can overfit noisy training splits, and 800 test orders with 85 refund events have finite sampling variance. These test-set permutation results are used strictly for interpretation and do not alter features, tuning, or champion selection.

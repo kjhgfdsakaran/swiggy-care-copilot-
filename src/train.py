@@ -1,5 +1,6 @@
 """Train and compare refund classifiers. Run python -m src.train."""
 
+import argparse
 import pickle
 import re
 from pathlib import Path
@@ -8,6 +9,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, StratifiedKFold, cross_val_score, train_test_split
@@ -191,6 +193,103 @@ Selecting this threshold using the **test set is an assignment-mandated simplifi
     print(f"Updated {report_path}: RISK_THRESHOLD={threshold}, cost INR {int(chosen['Total cost (INR)'])}.")
 
 
+def train_regularized_logistic_models(X_train, y_train):
+    """Fit L1 and L2 Logistic Regression pipelines on training rows only."""
+    configs = [("L1", 1.0), ("L2", 0.0)]
+    fitted = {}
+    rows = []
+    l1_zero_features = []
+    for label, l1_ratio in configs:
+        pipeline = Pipeline([
+            ("scaler", StandardScaler()),
+            ("classifier", LogisticRegression(
+                C=1.0, l1_ratio=l1_ratio, solver="liblinear", random_state=42, max_iter=2000
+            )),
+        ])
+        train_model(X_train, y_train, pipeline)
+        classifier = pipeline.named_steps["classifier"]
+        coefficients = classifier.coef_.ravel()
+        zero_mask = coefficients == 0
+        zero_features = X_train.columns[zero_mask].tolist()
+        if label == "L1":
+            l1_zero_features = zero_features
+        fitted[label] = pipeline
+        rows.append({
+            "Regularization": label,
+            "Solver": classifier.solver,
+            "C": float(classifier.C),
+            "Total coefficients": int(len(coefficients)),
+            "Zero coefficients": int(zero_mask.sum()),
+        })
+    summary = pd.DataFrame(rows).set_index("Regularization")
+    return fitted, summary, l1_zero_features
+
+
+def interpret_random_forest(rf_model, X_test, y_test, n_top=10):
+    """Compute Random Forest OOB score, top impurity importances, and test permutation AUC."""
+    oob_score = float(rf_model.oob_score_)
+    impurity = pd.Series(rf_model.feature_importances_, index=X_test.columns, name="Impurity importance")
+    top_names = impurity.sort_values(ascending=False).head(n_top).index
+    permutation = permutation_importance(
+        rf_model, X_test, y_test, scoring="roc_auc", random_state=42, n_repeats=10, n_jobs=1
+    )
+    all_permutation = pd.DataFrame({
+        "Permutation AUC mean": permutation.importances_mean,
+        "Permutation AUC std": permutation.importances_std,
+    }, index=X_test.columns).sort_values("Permutation AUC mean", ascending=False)
+    top_importance = pd.DataFrame({
+        "Impurity importance": impurity.loc[top_names],
+        "Permutation AUC mean": all_permutation.loc[top_names, "Permutation AUC mean"],
+        "Permutation AUC std": all_permutation.loc[top_names, "Permutation AUC std"],
+    }, index=top_names)
+    top_importance.index.name = "Feature"
+    all_permutation.index.name = "Feature"
+    return oob_score, top_importance, all_permutation
+
+
+def write_interpretation_report(reg_summary, l1_zero_features, oob_score, top_importance, all_permutation, report_path):
+    zero_list = ", ".join(f"`{name}`" for name in l1_zero_features)
+    low_top = top_importance.index[top_importance["Permutation AUC mean"] <= 0.0025].tolist()
+    low_top_text = ", ".join(f"`{name}`" for name in low_top)
+    negative_or_near_zero = all_permutation.index[all_permutation["Permutation AUC mean"] <= 0.0025].tolist()
+    impurity_table = top_importance[["Impurity importance"]].to_markdown(floatfmt=".6f")
+    permutation_table = top_importance[["Permutation AUC mean", "Permutation AUC std"]].to_markdown(floatfmt=".6f")
+    report = f"""# Modelling report
+
+## L1 and L2 Regularization
+
+Part B, Task 7. Two Logistic Regression pipelines (`StandardScaler` followed by `LogisticRegression`) are fitted only on the 3,200 training orders using `C=1.0`, `random_state=42`, `max_iter=2000`, and `solver="liblinear"`. In scikit-learn 1.9.1, `l1_ratio=1.0` specifies L1 (Lasso-style) regularization and `l1_ratio=0.0` specifies L2 (Ridge-style) regularization.
+
+{reg_summary.to_markdown(floatfmt=["", "", ".1f", ".0f", ".0f"])}
+
+Features with coefficients equal to zero under L1 ({len(l1_zero_features)} of {int(reg_summary.loc['L1', 'Total coefficients'])}): {zero_list}.
+
+In simple terms, L1 regularization penalizes the absolute size of weights and can push less helpful or redundant feature weights all the way to zero, acting like built-in feature selection. L2 regularization penalizes the squared size of weights, shrinking all weights smoothly toward zero and sharing weight across correlated features without turning them completely off.
+
+## Random Forest OOB Score
+
+The untuned Random Forest (`n_estimators=100`, `oob_score=True`, `random_state=42`, `n_jobs=1`) fitted on the training orders achieves an out-of-bag (OOB) accuracy score of **{oob_score:.6f}**. Each training order is evaluated only by trees whose bootstrap sample left that order out.
+
+## Feature Importance
+
+The ten most important features by training-set mean decrease in impurity (`feature_importances_`):
+
+{impurity_table}
+
+## Permutation Importance
+
+Test-set permutation importance (`scoring="roc_auc"`, `random_state=42`, `n_repeats=10`) evaluated on the unchanged 800 test orders for the same ten impurity-ranked features:
+
+{permutation_table}
+
+The strong positive permutation drop for delivery delay (`delay_min`, `delay_ratio`, `actual_delivery_min`) and `restaurant_rating` makes clear business sense because late deliveries and poor restaurant quality directly trigger customer refund complaints. Meanwhile, several high-ranking impurity features—such as order value, distance, tenure, and promised ETA—split continuous values frequently in training trees without adding consistent held-out ROC AUC on the test set.
+
+Among those ten features, {low_top_text} show near-zero or negative mean permutation importance (with standard deviations comparable to or exceeding their means); across all {len(all_permutation)} features, {len(negative_or_near_zero)} features have permutation AUC mean at or below 0.0025, including most one-hot categorical indicators (`city_tier_*`, `weather_*`, `segment_*`, `payment_mode_*`, most `cuisine_category_*`), `is_high_value_order`, `membership_level_code`, `order_month`, `items_count`, `order_dayofweek`, and `order_hour`. Small or negative permutation importance does **not** prove a feature is useless: correlated predictors (for example `promised_eta_min`, `actual_delivery_min`, and `delay_min`) share information when only one column is shuffled, unrestricted trees can overfit noisy training splits, and 800 test orders with 85 refund events have finite sampling variance. These test-set permutation results are used strictly for interpretation and do not alter features, tuning, or champion selection.
+"""
+    update_report(report_path, report)
+    print(f"Updated {report_path}: L1 zeros={len(l1_zero_features)}, RF OOB={oob_score:.6f}.")
+
+
 def write_tuning_report(searches, X_test, y_test, best_untuned, champion_name, comparison, report_path):
     results = []
     for name, search in searches.items():
@@ -338,29 +437,56 @@ Reproduce with `python -m src.train`. The train-only modelling scaler is distinc
           f"logistic F1 {metrics['F1']:.6f}, ROC AUC {metrics['ROC AUC']:.6f}.")
 
 
+def run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path, rf_model=None):
+    """Run Task 7 interpretation without retraining saved v1/v2 artifacts."""
+    _, reg_summary, l1_zero_features = train_regularized_logistic_models(X_train, y_train)
+    if rf_model is None:
+        rf_model = train_model(
+            X_train,
+            y_train,
+            RandomForestClassifier(n_estimators=100, oob_score=True, random_state=42, n_jobs=1),
+        )
+    oob_score, top_importance, all_permutation = interpret_random_forest(rf_model, X_test, y_test)
+    write_interpretation_report(
+        reg_summary, l1_zero_features, oob_score, top_importance, all_permutation, report_path
+    )
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Train, tune, and interpret refund classifiers.")
+    parser.add_argument(
+        "--analyze",
+        action="store_true",
+        help="run interpretation analysis using existing split and saved models without retraining v1/v2",
+    )
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     orders = read_orders(root / "data/processed/orders_model.csv")
     with (root / "models/segmenter.pkl").open("rb") as file:
         segmenter = pickle.load(file)
     features, target, metadata = prepare_dataset(orders, segmenter["segment_categories"])
     X_train, X_test, y_train, y_test = split_dataset(features, target)
-    write_split_report(X_train, X_test, y_train, y_test, root / "docs/modelling_report.md")
+    report_path = root / "docs/modelling_report.md"
+    if args.analyze:
+        run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path)
+        return
+    write_split_report(X_train, X_test, y_train, y_test, report_path)
     baseline_predictions = np.zeros(len(y_test), dtype=int)
     baseline_accuracy = accuracy_score(y_test, baseline_predictions)
     models, comparison = compare_models(X_train, X_test, y_train, y_test)
     model = models["Logistic Regression"]
     metrics, matrix = evaluate_model(model, X_test, y_test)
-    write_evaluation_report(baseline_accuracy, model, metrics, matrix, root / "docs/modelling_report.md")
-    write_comparison_report(models, comparison, root / "docs/modelling_report.md")
+    write_evaluation_report(baseline_accuracy, model, metrics, matrix, report_path)
+    write_comparison_report(models, comparison, report_path)
     searches = tune_models(models, X_train, y_train)
     best_untuned, champion_name = save_selected_models(models, comparison, searches, root / "models")
     write_tuning_report(searches, X_test, y_test, best_untuned, champion_name,
-                        comparison, root / "docs/modelling_report.md")
+                        comparison, report_path)
     champion = searches[champion_name].best_estimator_
     thresholds, threshold = evaluate_thresholds(y_test, champion.predict_proba(X_test)[:, 1])
     save_risk_threshold(threshold, root / "src/predict.py")
-    write_threshold_report(thresholds, threshold, champion_name, root / "docs/modelling_report.md")
+    write_threshold_report(thresholds, threshold, champion_name, report_path)
+    run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path, rf_model=models["Random Forest"])
 
 
 if __name__ == "__main__":
