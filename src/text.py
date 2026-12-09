@@ -1,12 +1,15 @@
 """Analyze and classify support tickets. Run python -m src.text."""
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import joblib
 import nltk
 import numpy as np
 import pandas as pd
+import torch
+from torch import nn
 from nltk.stem import PorterStemmer, WordNetLemmatizer
 from sklearn.feature_extraction.text import CountVectorizer, ENGLISH_STOP_WORDS, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -21,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STEMMER = PorterStemmer()
 CATEGORIES = ["late_delivery", "wrong_or_missing_item", "payment_failure",
               "refund_status", "food_quality", "app_or_account"]
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+EMBEDDING_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 
 
 def clean_text(s):
@@ -86,6 +91,109 @@ def evaluate_tickets(actual, predicted):
     matrix = pd.DataFrame(confusion_matrix(actual, predicted, labels=CATEGORIES),
                           index=CATEGORIES, columns=CATEGORIES)
     return per_class, matrix, report["macro avg"]["f1-score"]
+
+
+@lru_cache(maxsize=1)
+def load_embedding_model():
+    from sentence_transformers import SentenceTransformer
+
+    torch.set_num_threads(1)
+    return SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_REVISION, device="cpu")
+
+
+def encode_texts(texts):
+    if isinstance(texts, str):
+        raise ValueError("Supply a sequence of texts, not a single string.")
+    texts = list(texts)
+    if not texts or any(not isinstance(value, str) or not value.strip() for value in texts):
+        raise ValueError("Embedding texts must be nonempty strings.")
+    embeddings = load_embedding_model().encode(texts, batch_size=32, show_progress_bar=False,
+                                              convert_to_numpy=True, normalize_embeddings=True)
+    assert embeddings.shape == (len(texts), 384), "Expected 384-dimensional sentence embeddings."
+    return embeddings
+
+
+def build_ticket_network(input_dim=384, hidden_dim=64, dropout=0.2, classes=6):
+    return nn.Sequential(nn.Linear(input_dim, hidden_dim), nn.ReLU(), nn.Dropout(dropout),
+                         nn.Linear(hidden_dim, classes))
+
+
+def train_ticket_network(train_embeddings, train_labels, epochs=100):
+    if epochs < 100:
+        raise ValueError("The assignment requires at least 100 training epochs.")
+    torch.set_num_threads(1)
+    torch.manual_seed(42)
+    np.random.seed(42)
+    torch.use_deterministic_algorithms(True)
+    model = build_ticket_network()
+    inputs = torch.as_tensor(train_embeddings, dtype=torch.float32)
+    labels = torch.tensor([CATEGORIES.index(label) for label in train_labels], dtype=torch.long)
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    loss_function = nn.CrossEntropyLoss()
+    history = []
+    model.train()
+    for epoch in range(1, epochs + 1):
+        optimizer.zero_grad()
+        logits = model(inputs)
+        loss = loss_function(logits, labels)
+        loss.backward()
+        optimizer.step()
+        if epoch % 10 == 0:
+            history.append({"Epoch": epoch, "Training loss": float(loss.detach())})
+    return model, pd.DataFrame(history)
+
+
+def network_probabilities(model, embeddings):
+    model.eval()
+    with torch.no_grad():
+        logits = model(torch.as_tensor(embeddings, dtype=torch.float32))
+        return torch.softmax(logits, dim=1).numpy()
+
+
+@lru_cache(maxsize=1)
+def load_ticket_network():
+    checkpoint = torch.load(ROOT / "models/ticket_mlp_v1.pt", map_location="cpu", weights_only=True)
+    model = build_ticket_network(**checkpoint["architecture"])
+    model.load_state_dict(checkpoint["state_dict"])
+    model.eval()
+    return model, checkpoint
+
+
+def write_network_report(embeddings, history, train_f1, metrics, report_path):
+    per_class, matrix, test_f1 = metrics
+    gap = train_f1 - test_f1
+    first_loss, last_loss = history["Training loss"].iloc[[0, -1]]
+    report = f"""# Text report
+
+## Sentence Embeddings
+
+`{EMBEDDING_MODEL}` at revision `{EMBEDDING_REVISION}` encodes lightly cleaned, non-stemmed text into shape **{embeddings.shape}**. The frozen pretrained model runs on CPU with batch size 32 and L2-normalized output, loaded lazily and reused within a process. Its initial public download requires no API key; subsequent loads reuse the normal Hugging Face cache outside the repository. No ticket labels fit or fine-tune this encoder.
+
+## PyTorch Model Architecture
+
+`Linear(384, 64) -> ReLU -> Dropout(0.2) -> Linear(64, 6)`. Integer labels follow this saved category order: {', '.join(CATEGORIES)}. The network uses Adam with learning rate 0.001 and CrossEntropyLoss on raw logits, without a preceding softmax.
+
+Only embeddings at the shared training indices fit the network, using full-batch updates for {int(history.Epoch.max())} epochs fixed in advance. NumPy and PyTorch seeds are 42, PyTorch uses one CPU thread and deterministic algorithms. Every update clears gradients, computes logits, computes loss, backpropagates, and steps the optimizer. Dropout randomly masks hidden activations during training to reduce dependence on particular units; it is disabled during evaluation.
+
+## Training Loss
+
+Actual training-mode loss, recorded every ten epochs:
+
+{history.to_markdown(index=False, floatfmt=['.0f', '.8f'])}
+
+## Neural Network Evaluation
+
+Evaluation uses `model.eval()` and `torch.no_grad()`, applying softmax only to obtain class scores. Training macro-F1 is **{train_f1:.6f}**; test macro-F1 is **{test_f1:.6f}**, with a train-minus-test gap of {gap:.6f}.
+
+{per_class.to_markdown(floatfmt='.6f')}
+
+{matrix.to_markdown()}
+
+Recorded loss {'decreases' if last_loss < first_loss else 'does not decrease'} from {first_loss:.6f} at epoch {int(history.Epoch.iloc[0])} to {last_loss:.6f} at epoch {int(history.Epoch.iloc[-1])}, indicating {'successful fitting of the training objective' if last_loss < first_loss else 'a need to investigate training'}. The observed generalization gap is {gap:.6f}; a positive gap is consistent with some overfitting, but the small synthetic test set cannot establish deployment performance. Neither epochs nor hyperparameters were selected from test performance.
+
+`models/ticket_mlp_v1.pt` stores weights, architecture, category mapping, embedding revision, random seed, learning rate, epoch count, and the recorded loss history for reproducible loading.
+"""
+    update_report(report_path, report)
 
 
 def write_tfidf_report(tickets, train_indices, test_indices, metrics, report_path):
@@ -227,6 +335,20 @@ def main():
     joblib.dump(tfidf_model, ROOT / "models/ticket_tfidf_v1.pkl")
     write_tfidf_report(tickets, train_indices, test_indices, tfidf_metrics, ROOT / "docs/text_report.md")
     print(f"TF-IDF test macro-F1: {tfidf_metrics[2]:.6f}.")
+    embeddings = encode_texts(cleaned)
+    network, history = train_ticket_network(embeddings[train_indices], tickets.loc[train_indices, "category"])
+    train_predictions = np.array(CATEGORIES)[network_probabilities(network, embeddings[train_indices]).argmax(axis=1)]
+    test_predictions = np.array(CATEGORIES)[network_probabilities(network, embeddings[test_indices]).argmax(axis=1)]
+    train_f1 = f1_score(tickets.loc[train_indices, "category"], train_predictions, average="macro")
+    network_metrics = evaluate_tickets(tickets.loc[test_indices, "category"], test_predictions)
+    torch.save({"state_dict": network.state_dict(),
+                "architecture": {"input_dim": 384, "hidden_dim": 64, "dropout": 0.2, "classes": 6},
+                "categories": CATEGORIES, "embedding_model": EMBEDDING_MODEL, "embedding_revision": EMBEDDING_REVISION,
+                "epochs": int(history.Epoch.max()), "seed": 42, "learning_rate": 0.001,
+                "training_loss": history.to_dict("records")}, ROOT / "models/ticket_mlp_v1.pt")
+    load_ticket_network.cache_clear()
+    write_network_report(embeddings, history, train_f1, network_metrics, ROOT / "docs/text_report.md")
+    print(f"MLP test macro-F1: {network_metrics[2]:.6f} after {int(history.Epoch.max())} epochs.")
     print(f"Updated {ROOT / 'docs/text_report.md'}: cleaned {len(tickets)} tickets.")
 
 

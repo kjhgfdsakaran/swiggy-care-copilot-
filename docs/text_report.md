@@ -123,3 +123,56 @@ Confusion matrix: rows are actual categories; columns are predicted categories, 
 | app_or_account        |               1 |                       0 |                 1 |               0 |              0 |               28 |
 
 Saved pipeline: `models/ticket_tfidf_v1.pkl`. Training uses only the training vocabulary and IDF values; prediction applies `preprocess()` before the saved pipeline.
+
+## Sentence Embeddings
+
+`sentence-transformers/all-MiniLM-L6-v2` at revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` encodes lightly cleaned, non-stemmed text into shape **(900, 384)**. The frozen pretrained model runs on CPU with batch size 32 and L2-normalized output, loaded lazily and reused within a process. Its initial public download requires no API key; subsequent loads reuse the normal Hugging Face cache outside the repository. No ticket labels fit or fine-tune this encoder.
+
+## PyTorch Model Architecture
+
+`Linear(384, 64) -> ReLU -> Dropout(0.2) -> Linear(64, 6)`. Integer labels follow this saved category order: late_delivery, wrong_or_missing_item, payment_failure, refund_status, food_quality, app_or_account. The network uses Adam with learning rate 0.001 and CrossEntropyLoss on raw logits, without a preceding softmax.
+
+Only embeddings at the shared training indices fit the network, using full-batch updates for 100 epochs fixed in advance. NumPy and PyTorch seeds are 42, PyTorch uses one CPU thread and deterministic algorithms. Every update clears gradients, computes logits, computes loss, backpropagates, and steps the optimizer. Dropout randomly masks hidden activations during training to reduce dependence on particular units; it is disabled during evaluation.
+
+## Training Loss
+
+Actual training-mode loss, recorded every ten epochs:
+
+|   Epoch |   Training loss |
+|--------:|----------------:|
+|      10 |      1.72720063 |
+|      20 |      1.61581850 |
+|      30 |      1.46367848 |
+|      40 |      1.29372609 |
+|      50 |      1.10994768 |
+|      60 |      0.93047440 |
+|      70 |      0.75320798 |
+|      80 |      0.62175059 |
+|      90 |      0.50913131 |
+|     100 |      0.41835487 |
+
+## Neural Network Evaluation
+
+Evaluation uses `model.eval()` and `torch.no_grad()`, applying softmax only to obtain class scores. Training macro-F1 is **0.947167**; test macro-F1 is **0.938889**, with a train-minus-test gap of 0.008278.
+
+|                       |   precision |   recall |   f1-score |   support |
+|:----------------------|------------:|---------:|-----------:|----------:|
+| late_delivery         |    0.965517 | 0.933333 |   0.949153 | 30.000000 |
+| wrong_or_missing_item |    0.933333 | 0.933333 |   0.933333 | 30.000000 |
+| payment_failure       |    0.967742 | 1.000000 |   0.983607 | 30.000000 |
+| refund_status         |    0.903226 | 0.933333 |   0.918033 | 30.000000 |
+| food_quality          |    1.000000 | 0.866667 |   0.928571 | 30.000000 |
+| app_or_account        |    0.878788 | 0.966667 |   0.920635 | 30.000000 |
+
+|                       |   late_delivery |   wrong_or_missing_item |   payment_failure |   refund_status |   food_quality |   app_or_account |
+|:----------------------|----------------:|------------------------:|------------------:|----------------:|---------------:|-----------------:|
+| late_delivery         |              28 |                       0 |                 0 |               1 |              0 |                1 |
+| wrong_or_missing_item |               1 |                      28 |                 0 |               1 |              0 |                0 |
+| payment_failure       |               0 |                       0 |                30 |               0 |              0 |                0 |
+| refund_status         |               0 |                       1 |                 0 |              28 |              0 |                1 |
+| food_quality          |               0 |                       1 |                 0 |               1 |             26 |                2 |
+| app_or_account        |               0 |                       0 |                 1 |               0 |              0 |               29 |
+
+Recorded loss decreases from 1.727201 at epoch 10 to 0.418355 at epoch 100, indicating successful fitting of the training objective. The observed generalization gap is 0.008278; a positive gap is consistent with some overfitting, but the small synthetic test set cannot establish deployment performance. Neither epochs nor hyperparameters were selected from test performance.
+
+`models/ticket_mlp_v1.pt` stores weights, architecture, category mapping, embedding revision, random seed, learning rate, epoch count, and the recorded loss history for reproducible loading.
