@@ -25,11 +25,9 @@ def main():
     outliers["IQR"] = outliers["Q3"] - outliers["Q1"]
     outliers["Lower fence"] = outliers["Q1"] - 1.5 * outliers["IQR"]
     outliers["Upper fence"] = outliers["Q3"] + 1.5 * outliers["IQR"]
-    outliers["Outlier count"] = [
-        ((orders[col] < outliers.loc[col, "Lower fence"])
-         | (orders[col] > outliers.loc[col, "Upper fence"])).sum()
-        for col in columns
-    ]
+    outlier_flags = ((orders[columns] < outliers["Lower fence"])
+                     | (orders[columns] > outliers["Upper fence"]))
+    outliers["Outlier count"] = outlier_flags.sum()
 
     correlations = (orders.corr(numeric_only=True)["refund_requested"]
                     .drop("refund_requested")
@@ -46,7 +44,7 @@ def main():
     top_skew = skew.index[0]
     findings = [
         f"- {top_skew} has the largest absolute skewness ({skew.iloc[0]:.3f}) among the four measures.",
-        f"- {outliers['Outlier count'].sum()} observations fall outside the IQR fences across the four measures; none were removed.",
+        f"- {outlier_flags.sum().sum()} outlier flags across {outlier_flags.any(axis=1).sum()} distinct raw rows fall outside the IQR fences across the four measures; none were removed. A row can be flagged in more than one column.",
         f"- The strongest numeric association with refund_requested by absolute Pearson correlation is {correlations.index[0]} ({correlations.iloc[0, 0]:.3f}).",
     ]
 
@@ -63,6 +61,8 @@ This analysis uses raw orders before cleaning, including duplicate rows. Pandas 
 {skew.to_frame('Skewness').to_markdown()}
 
 The column with the largest absolute skewness is {top_skew}, because its absolute skewness ({abs(skew.iloc[0]):.3f}) is greater than that of the other three columns.
+
+For {top_skew}, the median is {summary.loc[top_skew, 'Median']:g}, while values range from {summary.loc[top_skew, 'Minimum']:g} to {summary.loc[top_skew, 'Maximum']:g}. The much longer upper tail explains the large positive skewness.
 
 ## Outlier Analysis
 

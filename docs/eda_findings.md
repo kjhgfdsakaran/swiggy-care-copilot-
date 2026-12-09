@@ -22,6 +22,8 @@ This analysis uses raw orders before cleaning, including duplicate rows. Pandas 
 
 The column with the largest absolute skewness is order_value_inr, because its absolute skewness (12.342) is greater than that of the other three columns.
 
+For order_value_inr, the median is 312, while values range from 95 to 8874. The much longer upper tail explains the large positive skewness.
+
 ## Outlier Analysis
 
 |                      |     Q1 |    Q3 |    IQR |   Lower fence |   Upper fence |   Outlier count |
@@ -79,5 +81,5 @@ Refund percentage is the group mean of the binary refund_requested column multip
 ## Key Findings
 
 - order_value_inr has the largest absolute skewness (12.342) among the four measures.
-- 648 observations fall outside the IQR fences across the four measures; none were removed.
+- 648 outlier flags across 604 distinct raw rows fall outside the IQR fences across the four measures; none were removed. A row can be flagged in more than one column.
 - The strongest numeric association with refund_requested by absolute Pearson correlation is actual_delivery_min (0.334).

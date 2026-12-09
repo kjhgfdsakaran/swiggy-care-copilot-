@@ -232,3 +232,30 @@ No feature scaling is performed. For future modeling, fit scaling parameters onl
 Whole-dataset cleaning statistics and the assignment's planned use of whole-dataset customer segmentation statistics are known simplifications. Customer segmentation is not implemented in this task; for a leakage-safe predictive evaluation, learned preprocessing and segmentation statistics should be fitted only on training data.
 
 Reproduce with `python -m src.features`, which reads `data/processed/orders_clean.csv` and saves `data/processed/orders_features.csv` without a DataFrame index.
+
+## Part A Verification
+
+Verified on 2026-12-09 using the project virtual environment: Python 3.14.7, NumPy 2.5.5, pandas 3.1.2, tabulate 0.10.0, and pytest 9.2.0. All imported third-party packages are pinned in `requirements.txt`; `pip check` found no broken requirements.
+
+| Assignment reference | Actual result | Match |
+|---|---|---|
+| Raw orders: 4,080 rows, 21 columns | (4080, 21) | Yes |
+| Exact duplicate rows: 80 | 80 | Yes |
+| Unique orders: 4,000 | 4,000 | Yes |
+| Unique customers: 1,048 | 1,048 | Yes |
+| Missing raw ratings / ages: 169 / 195 | 169 / 195 | Yes |
+| Deduplicated refunds / rate: 427 / 10.675% | 427 / 10.675% | Yes |
+| Tickets: 900, six categories | 900, six categories with 150 each | Yes |
+| Policy sections: 12 | 12 | Yes |
+| Cleaned shape: 4,000 rows, 22 columns | (4000, 22), zero missing values | Yes |
+| Feature shape: 4,000 rows, 44 columns | (4000, 44), zero missing values | Yes |
+
+No differences from the supplied assignment reference values were found. The raw EDA order-value outlier count (421) and cleaned count (410) differ because cleaning removes exact duplicates before recalculating the IQR; all genuine orders and their original values remain. The EDA summary was corrected to distinguish 648 outlier flags from 604 distinct raw rows across the four analyzed columns; this was a reporting error, not a change to the data or per-column counts.
+
+The original generator matches its first full committed version (`b48d778`) byte for byte. It was executed with the virtual-environment Python in a temporary directory; SHA-256 comparisons matched all three existing raw files, which were never overwritten during verification.
+
+The audit's data types, missing counts, and statistics for all 12 numeric columns match recalculation. The EDA's four five-number summaries, skewness values, IQR counts, correlations sorted by absolute value, and grouped refund rates also match recalculation. Cleaning and feature generation preserve the input DataFrames, all genuine order IDs, and the target when present; single-row prediction without a target produces 43 columns with no missing values. No scaling or model training is performed.
+
+The complete Part A pipeline was rerun twice with identical report and processed-file outputs and no duplicate or erased report sections. The virtual-environment test suite passes 21 tests, including a regression test for overlapping outlier flags.
+
+Repository review found the expected scaffold and Part A files, branch `main`, and no tracked virtual-environment/cache files or detected credential patterns. Five descriptive commits exist at this verification; the requirement of at least 15 across Parts A to F remains outstanding for the final project. No commits or pushes were made, and Part B remains unimplemented.
