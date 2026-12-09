@@ -1,15 +1,17 @@
-"""Prepare the shared split and evaluate logistic regression. Run python -m src.train."""
+"""Train and compare refund classifiers. Run python -m src.train."""
 
 import pickle
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
 
 from src.data import read_orders, update_report
 
@@ -26,6 +28,7 @@ MODEL_FEATURES = [
     "payment_mode_UPI", "payment_mode_Card", "payment_mode_Cash on Delivery", "payment_mode_Wallet",
     "weather_Clear", "weather_Rain",
 ]
+CROSS_VALIDATION = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 
 
 def prepare_dataset(orders, segment_categories):
@@ -77,6 +80,66 @@ def evaluate_model(model, X_test, y_test):
                           index=["Actual no refund", "Actual refund"],
                           columns=["Predicted no refund", "Predicted refund"])
     return metrics, matrix
+
+
+def compare_models(X_train, X_test, y_train, y_test):
+    models = {
+        "Logistic Regression": None,
+        "Random Forest": RandomForestClassifier(n_estimators=100, oob_score=True,
+                                                random_state=42, n_jobs=1),
+        "XGBoost": XGBClassifier(n_estimators=100, max_depth=6, learning_rate=0.3,
+                                 tree_method="hist", eval_metric="logloss", random_state=42, n_jobs=1),
+    }
+    results = []
+    for name, model in models.items():
+        model = train_model(X_train, y_train, model)
+        models[name] = model
+        scores = cross_val_score(model, X_train, y_train, cv=CROSS_VALIDATION,
+                                 scoring="roc_auc", n_jobs=1, error_score="raise")
+        metrics, _ = evaluate_model(model, X_test, y_test)
+        train_auc = roc_auc_score(y_train, model.predict_proba(X_train)[:, 1])
+        results.append({"Model": name,
+                        **{f"Test {key}": metrics[key] for key in ["Precision", "Recall", "F1", "ROC AUC"]},
+                        "Training ROC AUC": train_auc, "CV ROC AUC mean": scores.mean(),
+                        "CV ROC AUC std": scores.std(), "Train-CV gap": train_auc - scores.mean()})
+        print(f"Compared {name}: training CV ROC AUC {scores.mean():.6f} +/- {scores.std():.6f}.")
+    return models, pd.DataFrame(results).set_index("Model")
+
+
+def write_comparison_report(models, comparison, report_path):
+    scaler = models["Logistic Regression"].named_steps["scaler"]
+    training_count = int(scaler.n_samples_seen_)
+    gaps = "\n".join(
+        f"- {name}: training minus mean CV ROC AUC = {row['Train-CV gap']:.6f} "
+        f"({row['Training ROC AUC']:.6f} - {row['CV ROC AUC mean']:.6f})."
+        for name, row in comparison.iterrows()
+    )
+    largest_gap = comparison["Train-CV gap"].idxmax()
+    smallest_gap = comparison["Train-CV gap"].idxmin()
+    report = f"""# Modelling report
+
+## Ensemble Model Comparison
+
+Part B, Task 4. All three models use the same {len(scaler.feature_names_in_)} input columns and the unchanged 80/20 stratified split. Test classification metrics use each model's default 0.5 threshold; ROC AUC uses refund probabilities.
+
+{comparison.to_markdown(floatfmt=".6f")}
+
+The untuned Random Forest uses 100 trees, unrestricted depth, bootstrap sampling and `oob_score=True`. Untuned XGBoost uses 100 trees, depth 6, learning rate 0.3, the CPU histogram method and binary logistic loss. Both use `random_state=42` and `n_jobs=1`; remaining settings use the pinned library defaults. The existing Logistic Regression pipeline is unchanged.
+
+## Cross-Validation and Overfitting
+
+`StratifiedKFold(n_splits=5, shuffle=True, random_state=42)` evaluates only the {training_count} training orders; no test row participates. The same folds are used for every model. Mean and population standard deviation describe the five validation ROC AUC scores, not a confidence interval.
+
+Cross-validation clones the entire Logistic Regression pipeline, fitting its scaler separately inside each fold. Trees require no scaling. Cross-validation and model fitting run sequentially with one worker, avoiding nested parallelism. The earlier whole-dataset cleaning and segmentation remain assignment simplifications; these folds are order-based and may share customers.
+
+{gaps}
+
+Training scores are optimistic because they reuse fitted observations; a larger positive gap suggests overfitting. {largest_gap} has the largest gap, while {smallest_gap} has the smallest, so the former warrants the most caution about training performance. These gaps compare fits with different training-set sizes and are diagnostic rather than a proof of overfitting.
+
+Random Forest out-of-bag **accuracy** is {models['Random Forest'].oob_score_:.6f}. Each training order is assessed using trees whose bootstrap samples omitted it; this is not ROC AUC and is not directly comparable with the CV ROC AUC column. The imbalanced target also limits how informative this accuracy is.
+"""
+    update_report(report_path, report)
+    print(f"Updated {report_path}: ensemble comparison and training-only cross-validation.")
 
 
 def write_split_report(X_train, X_test, y_train, y_test, report_path):
@@ -149,7 +212,7 @@ Rows are actual classes; columns are predicted classes.
 
 {matrix.to_markdown()}
 
-No hyperparameter tuning, threshold optimization, or model selection based on test results has been performed. `train_model()` accepts another classifier and `evaluate_model()` works with binary classifiers offering `predict_proba()`, allowing later Random Forest and XGBoost tasks to reuse the same preparation, split and evaluation code. Tasks B4-B9 remain pending.
+These Task 3 results are the untuned Logistic Regression reference at the default threshold. `train_model()` accepts another classifier and `evaluate_model()` works with binary classifiers offering `predict_proba()`, so the later comparisons reuse the same preparation, split and evaluation code.
 
 Reproduce with `python -m src.train`. The train-only modelling scaler is distinct from the whole-dataset segmentation scaler required by Task 1.
 """
@@ -168,9 +231,11 @@ def main():
     write_split_report(X_train, X_test, y_train, y_test, root / "docs/modelling_report.md")
     baseline_predictions = np.zeros(len(y_test), dtype=int)
     baseline_accuracy = accuracy_score(y_test, baseline_predictions)
-    model = train_model(X_train, y_train)
+    models, comparison = compare_models(X_train, X_test, y_train, y_test)
+    model = models["Logistic Regression"]
     metrics, matrix = evaluate_model(model, X_test, y_test)
     write_evaluation_report(baseline_accuracy, model, metrics, matrix, root / "docs/modelling_report.md")
+    write_comparison_report(models, comparison, root / "docs/modelling_report.md")
 
 
 if __name__ == "__main__":
