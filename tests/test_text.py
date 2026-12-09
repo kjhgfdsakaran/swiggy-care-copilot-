@@ -57,3 +57,13 @@ def test_sparse_matrix_statistics_and_vectorization_report(tmp_path):
     first = path.read_text(encoding='utf-8')
     text.write_vectorization_report(tickets, corpus, summary, path)
     assert path.read_text(encoding='utf-8') == first
+
+
+def test_actual_six_class_distribution():
+    tickets = pd.read_csv(ROOT / 'data/raw/tickets.csv')
+    counts = text.class_distribution(tickets)
+    assert counts.index.tolist() == text.CATEGORIES
+    assert counts.Tickets.tolist() == [150] * 6
+    assert counts.Tickets.sum() == len(tickets) == 900
+    assert counts.Percentage.sum() == pytest.approx(100)
+    assert counts.Percentage.tolist() == pytest.approx([100 / 6] * 6)

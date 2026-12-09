@@ -56,6 +56,27 @@ def describe_text_matrices(corpus):
     return bow, tfidf, pd.DataFrame(rows).set_index("Representation")
 
 
+def class_distribution(tickets):
+    if tickets.empty or not tickets.category.isin(CATEGORIES).all():
+        raise ValueError("Tickets must have nonmissing categories from the six supported classes.")
+    counts = tickets.category.value_counts().reindex(CATEGORIES, fill_value=0)
+    return pd.DataFrame({"Tickets": counts, "Percentage": 100 * counts / len(tickets)})
+
+
+def write_distribution_report(tickets, report_path):
+    distribution = class_distribution(tickets)
+    balanced = distribution.Tickets.nunique() == 1
+    report = f"""# Text report
+
+## Class Distribution
+
+{distribution.to_markdown(floatfmt='.6f')}
+
+The dataset is {'balanced: every category has the same number of tickets' if balanced else 'imbalanced: category counts differ'}. These are the actual supplied counts; no resampling or class reweighting changes the distribution.
+"""
+    update_report(report_path, report)
+
+
 def write_vectorization_report(tickets, corpus, summary, report_path):
     selected = next(index for index, document in enumerate(corpus) if "refund" in document.split())
     term = "refund"
@@ -144,6 +165,7 @@ def main():
     corpus = tickets.ticket_text.map(preprocess)
     _, _, summary = describe_text_matrices(corpus)
     write_vectorization_report(tickets, corpus, summary, ROOT / "docs/text_report.md")
+    write_distribution_report(tickets, ROOT / "docs/text_report.md")
     print(f"Updated {ROOT / 'docs/text_report.md'}: cleaned {len(tickets)} tickets.")
 
 

@@ -69,3 +69,16 @@ The five highest manual scores in this ticket:
 | refund     |      0.38851647 |
 
 The manual formula uses relative term frequency and unsmoothed `ln(N / df)`, with no vector normalization. Default TfidfVectorizer uses raw counts, smoothed IDF with an added constant, and L2 normalization, so its values differ. An absent term or empty selected document returns 0; an invalid document index raises ValueError.
+
+## Class Distribution
+
+| category              |    Tickets |   Percentage |
+|:----------------------|-----------:|-------------:|
+| late_delivery         | 150.000000 |    16.666667 |
+| wrong_or_missing_item | 150.000000 |    16.666667 |
+| payment_failure       | 150.000000 |    16.666667 |
+| refund_status         | 150.000000 |    16.666667 |
+| food_quality          | 150.000000 |    16.666667 |
+| app_or_account        | 150.000000 |    16.666667 |
+
+The dataset is balanced: every category has the same number of tickets. These are the actual supplied counts; no resampling or class reweighting changes the distribution.
