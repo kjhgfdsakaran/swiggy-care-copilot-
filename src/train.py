@@ -228,7 +228,7 @@ def train_regularized_logistic_models(X_train, y_train):
             "Regularization": label,
             "Solver": classifier.solver,
             "C": float(classifier.C),
-            "Total coefficients": int(len(coefficients)),
+            "Total coefficients": len(coefficients),
             "Zero coefficients": int(zero_mask.sum()),
         })
     summary = pd.DataFrame(rows).set_index("Regularization")
