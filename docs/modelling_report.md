@@ -226,3 +226,27 @@ Test-set permutation importance (`scoring="roc_auc"`, `random_state=42`, `n_repe
 The strong positive permutation drop for delivery delay (`delay_min`, `delay_ratio`, `actual_delivery_min`) and `restaurant_rating` makes clear business sense because late deliveries and poor restaurant quality directly trigger customer refund complaints. Meanwhile, several high-ranking impurity features—such as order value, distance, tenure, and promised ETA—split continuous values frequently in training trees without adding consistent held-out ROC AUC on the test set.
 
 Among those ten features, `order_value_inr`, `value_per_item`, `avg_order_value_inr`, `delivery_distance_km`, `customer_tenure_days`, `promised_eta_min` show near-zero or negative mean permutation importance (with standard deviations comparable to or exceeding their means); across all 36 features, 27 features have permutation AUC mean at or below 0.0025, including most one-hot categorical indicators (`city_tier_*`, `weather_*`, `segment_*`, `payment_mode_*`, most `cuisine_category_*`), `is_high_value_order`, `membership_level_code`, `order_month`, `items_count`, `order_dayofweek`, and `order_hour`. Small or negative permutation importance does **not** prove a feature is useless: correlated predictors (for example `promised_eta_min`, `actual_delivery_min`, and `delay_min`) share information when only one column is shuffled, unrestricted trees can overfit noisy training splits, and 800 test orders with 85 refund events have finite sampling variance. These test-set permutation results are used strictly for interpretation and do not alter features, tuning, or champion selection.
+
+## Fairness Evaluation
+
+The unchanged tuned champion is evaluated on the original test rows using `probability >= RISK_THRESHOLD` (0.2). All rates below are percentages. Demographic parity compares predicted positive rates; equalized odds compares recall (true-positive rate) and false-positive rate. Precision is also reported as required by the assignment.
+
+| Group   |   Test orders |   Actual refunds |   Predicted risky |   Predicted risky (%) |   Recall (%) |   Precision (%) |   False-positive rate (%) |
+|:--------|--------------:|-----------------:|------------------:|----------------------:|-------------:|----------------:|--------------------------:|
+| Metro   |    634.000000 |        67.000000 |         65.000000 |             10.252366 |    43.283582 |       44.615385 |                  6.349206 |
+| Tier-2  |    166.000000 |        18.000000 |         28.000000 |             16.867470 |    50.000000 |       32.142857 |                 12.837838 |
+
+### Interpretation, Illustrative Tolerance, and Mitigations
+
+An absolute gap of at most **5.0 percentage points** is an illustrative operational tolerance, not a universal fairness standard. Gaps beyond that benchmark warrant investigation rather than an automatic claim of discrimination; meeting it would not establish fairness either.
+
+|                         |   Absolute gap (percentage points) | Illustrative tolerance   |
+|:------------------------|-----------------------------------:|:-------------------------|
+| Predicted risky (%)     |                           6.615104 | Exceeds 5 pp             |
+| Recall (%)              |                           6.716418 | Exceeds 5 pp             |
+| Precision (%)           |                          12.472527 | Exceeds 5 pp             |
+| False-positive rate (%) |                           6.488631 | Exceeds 5 pp             |
+
+Collect more representative Tier-2 refund examples and audit group-specific data quality and calibration. On separate training-validation data, assess calibration or sample reweighting and compare false-positive/false-negative costs before making a deployment decision; no changes are made from these test-set findings.
+
+Tier-2 has only 18 actual refunds, so individual outcomes can substantially change its recall and make the findings indicative rather than conclusive. The synthetic dataset, repeat customers across the order-level split, and a threshold selected on this same test set further limit conclusions. This comparison covers only two city tiers and does not prove real-world fairness. Undefined rates are reported as missing rather than silently treated as zero.

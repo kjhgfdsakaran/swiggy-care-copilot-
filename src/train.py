@@ -437,6 +437,63 @@ Reproduce with `python -m src.train`. The train-only modelling scaler is distinc
           f"logistic F1 {metrics['F1']:.6f}, ROC AUC {metrics['ROC AUC']:.6f}.")
 
 
+def evaluate_fairness(y_test, probabilities, city_tier, threshold):
+    if not y_test.index.equals(city_tier.index):
+        raise ValueError("City tiers and test targets must have matching row indices.")
+    probabilities = np.asarray(probabilities)
+    if (probabilities.shape != (len(y_test),) or not np.isfinite(probabilities).all()
+            or not ((probabilities >= 0) & (probabilities <= 1)).all()):
+        raise ValueError("Supply one finite refund probability in [0, 1] per test order.")
+    if not city_tier.isin(["Metro", "Tier-2"]).all():
+        raise ValueError("Fairness evaluation requires Metro or Tier-2 for every order.")
+    risky = probabilities >= threshold
+    rows = []
+    for group in ["Metro", "Tier-2"]:
+        mask = city_tier == group
+        actual, predicted = y_test[mask], risky[mask]
+        tn, fp, fn, tp = confusion_matrix(actual, predicted, labels=[0, 1]).ravel()
+        rows.append({"Group": group, "Test orders": len(actual), "Actual refunds": tp + fn,
+                     "Predicted risky": tp + fp,
+                     "Predicted risky (%)": 100 * predicted.mean() if len(actual) else np.nan,
+                     "Recall (%)": 100 * tp / (tp + fn) if tp + fn else np.nan,
+                     "Precision (%)": 100 * tp / (tp + fp) if tp + fp else np.nan,
+                     "False-positive rate (%)": 100 * fp / (tn + fp) if tn + fp else np.nan})
+    summary = pd.DataFrame(rows).set_index("Group")
+    rates = summary.columns[3:]
+    gaps = (summary.loc["Metro", rates] - summary.loc["Tier-2", rates]).abs()
+    return summary, gaps.rename("Absolute gap (percentage points)").to_frame()
+
+
+def write_fairness_report(summary, gaps, threshold, report_path):
+    tolerance = 5.0
+    assessment = gaps.copy()
+    assessment["Illustrative tolerance"] = [
+        "Not estimable" if pd.isna(gap) else "Within 5 pp" if gap <= tolerance else "Exceeds 5 pp"
+        for gap in gaps.iloc[:, 0]
+    ]
+    positives = int(summary.loc["Tier-2", "Actual refunds"])
+    report = f"""# Modelling report
+
+## Fairness Evaluation
+
+The unchanged tuned champion is evaluated on the original test rows using `probability >= RISK_THRESHOLD` ({threshold}). All rates below are percentages. Demographic parity compares predicted positive rates; equalized odds compares recall (true-positive rate) and false-positive rate. Precision is also reported as required by the assignment.
+
+{summary.to_markdown(floatfmt='.6f')}
+
+### Interpretation, Illustrative Tolerance, and Mitigations
+
+An absolute gap of at most **{tolerance:.1f} percentage points** is an illustrative operational tolerance, not a universal fairness standard. Gaps beyond that benchmark warrant investigation rather than an automatic claim of discrimination; meeting it would not establish fairness either.
+
+{assessment.to_markdown(floatfmt='.6f')}
+
+Collect more representative Tier-2 refund examples and audit group-specific data quality and calibration. On separate training-validation data, assess calibration or sample reweighting and compare false-positive/false-negative costs before making a deployment decision; no changes are made from these test-set findings.
+
+Tier-2 has only {positives} actual refunds, so individual outcomes can substantially change its recall and make the findings indicative rather than conclusive. The synthetic dataset, repeat customers across the order-level split, and a threshold selected on this same test set further limit conclusions. This comparison covers only two city tiers and does not prove real-world fairness. Undefined rates are reported as missing rather than silently treated as zero.
+"""
+    update_report(report_path, report)
+    print(f"Updated {report_path}: fairness at threshold {threshold}, {positives} Tier-2 refunds.")
+
+
 def run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path, rf_model=None):
     """Run Task 7 interpretation without retraining saved v1/v2 artifacts."""
     _, reg_summary, l1_zero_features = train_regularized_logistic_models(X_train, y_train)
@@ -469,6 +526,11 @@ def main():
     report_path = root / "docs/modelling_report.md"
     if args.analyze:
         run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path)
+        from src.predict import RISK_THRESHOLD
+        champion = joblib.load(root / "models/model_v2.pkl")
+        fairness, gaps = evaluate_fairness(y_test, champion.predict_proba(X_test)[:, 1],
+                                           metadata.loc[X_test.index, "city_tier"], RISK_THRESHOLD)
+        write_fairness_report(fairness, gaps, RISK_THRESHOLD, report_path)
         return
     write_split_report(X_train, X_test, y_train, y_test, report_path)
     baseline_predictions = np.zeros(len(y_test), dtype=int)
@@ -487,6 +549,9 @@ def main():
     save_risk_threshold(threshold, root / "src/predict.py")
     write_threshold_report(thresholds, threshold, champion_name, report_path)
     run_posthoc_analysis(X_train, X_test, y_train, y_test, report_path, rf_model=models["Random Forest"])
+    fairness, gaps = evaluate_fairness(y_test, champion.predict_proba(X_test)[:, 1],
+                                       metadata.loc[X_test.index, "city_tier"], threshold)
+    write_fairness_report(fairness, gaps, threshold, report_path)
 
 
 if __name__ == "__main__":
