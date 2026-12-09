@@ -3,12 +3,13 @@
 import pickle
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
@@ -104,6 +105,68 @@ def compare_models(X_train, X_test, y_train, y_test):
                         "CV ROC AUC std": scores.std(), "Train-CV gap": train_auc - scores.mean()})
         print(f"Compared {name}: training CV ROC AUC {scores.mean():.6f} +/- {scores.std():.6f}.")
     return models, pd.DataFrame(results).set_index("Model")
+
+
+def tune_models(models, X_train, y_train):
+    searches = {
+        "Random Forest": GridSearchCV(
+            models["Random Forest"], {"n_estimators": [100, 150, 200], "max_depth": [5, 10, None]},
+            cv=CROSS_VALIDATION, scoring="roc_auc", n_jobs=1, error_score="raise"),
+        "XGBoost": RandomizedSearchCV(
+            models["XGBoost"], {
+                "n_estimators": [100, 150, 200], "max_depth": [3, 5, 7],
+                "learning_rate": [0.01, 0.05, 0.1], "subsample": [0.7, 0.85, 1.0],
+                "colsample_bytree": [0.7, 0.85, 1.0],
+            }, n_iter=12, random_state=42, cv=CROSS_VALIDATION,
+            scoring="roc_auc", n_jobs=1, error_score="raise"),
+    }
+    for name, search in searches.items():
+        print(f"Tuning {name} on training folds...")
+        search.fit(X_train, y_train)
+        print(f"Tuned {name}: best CV ROC AUC {search.best_score_:.6f}.")
+    return searches
+
+
+def save_selected_models(models, comparison, searches, model_dir):
+    best_untuned = comparison["CV ROC AUC mean"].idxmax()
+    champion_name = max(searches, key=lambda name: searches[name].best_score_)
+    model_dir = Path(model_dir)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(models[best_untuned], model_dir / "model_v1.pkl")
+    joblib.dump(searches[champion_name].best_estimator_, model_dir / "model_v2.pkl")
+    return best_untuned, champion_name
+
+
+def write_tuning_report(searches, X_test, y_test, best_untuned, champion_name, comparison, report_path):
+    results = []
+    for name, search in searches.items():
+        metrics, _ = evaluate_model(search.best_estimator_, X_test, y_test)
+        results.append({"Model": name, "Combinations": len(search.cv_results_["params"]),
+                        "Best hyperparameters": str(search.best_params_), "Best CV ROC AUC": search.best_score_,
+                        **{f"Test {key}": metrics[key] for key in ["Precision", "Recall", "F1", "ROC AUC"]}})
+    tuning_results = pd.DataFrame(results).set_index("Model")
+    report = f"""# Modelling report
+
+## Hyperparameter Tuning
+
+Part B, Task 5. Random Forest uses `GridSearchCV` over `n_estimators=[100, 150, 200]` and `max_depth=[5, 10, None]`. XGBoost uses `RandomizedSearchCV(n_iter=12, random_state=42)` with `n_estimators=[100, 150, 200]`, `max_depth=[3, 5, 7]`, `learning_rate=[0.01, 0.05, 0.1]`, `subsample=[0.7, 0.85, 1.0]`, and `colsample_bytree=[0.7, 0.85, 1.0]` (243 possible combinations).
+
+Both searches reuse Task 4's five stratified training folds and score `roc_auc`. No test data, test labels, or test-based early stopping enter either search. Search and estimator workers are limited to one, and fit failures raise errors. Each search refits its best configuration on the complete training set; the table evaluates that `best_estimator_` on the unchanged test set at the default threshold.
+
+{tuning_results.to_markdown(floatfmt=".6f")}
+
+ROC AUC measures probability ranking across thresholds, whereas accuracy can reward predicting the majority no-refund class. Precision and recall still matter because ranking performance alone does not specify how many refunds are missed or how many unnecessary interventions occur at an operating threshold. The best search score can be optimistic after comparing configurations on the same folds; it is a selection score, not an independent final evaluation.
+
+## Champion Model Selection
+
+The best untuned model is **{best_untuned}**, selected by mean training CV ROC AUC ({comparison.loc[best_untuned, 'CV ROC AUC mean']:.6f}), and saved with `joblib` to `models/model_v1.pkl`.
+
+The tuned champion is **{champion_name}**, selected only by the higher `best_score_` from the two searches ({searches[champion_name].best_score_:.6f}), and saved to `models/model_v2.pkl`. Test metrics do not influence either model choice. The assignment restricts the tuned champion choice to Random Forest and XGBoost; `model_v1` remains a separate untuned reference even if its CV score is higher.
+
+Both artifacts are fitted on training rows only and retain the same ordered feature names. Load these trusted local files with `joblib.load()` in the pinned environment. The full model registry and prediction API remain for Task B9. Reproduce training, search, selection and saving with `python -m src.train`.
+"""
+    update_report(report_path, report)
+    print(f"Updated {report_path}: saved untuned {best_untuned} and tuned champion {champion_name}.")
 
 
 def write_comparison_report(models, comparison, report_path):
@@ -236,6 +299,10 @@ def main():
     metrics, matrix = evaluate_model(model, X_test, y_test)
     write_evaluation_report(baseline_accuracy, model, metrics, matrix, root / "docs/modelling_report.md")
     write_comparison_report(models, comparison, root / "docs/modelling_report.md")
+    searches = tune_models(models, X_train, y_train)
+    best_untuned, champion_name = save_selected_models(models, comparison, searches, root / "models")
+    write_tuning_report(searches, X_test, y_test, best_untuned, champion_name,
+                        comparison, root / "docs/modelling_report.md")
 
 
 if __name__ == "__main__":

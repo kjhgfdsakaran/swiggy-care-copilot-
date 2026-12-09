@@ -1,6 +1,8 @@
 import pickle
 from pathlib import Path
+from types import SimpleNamespace
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -102,3 +104,79 @@ def test_comparison_report_preserves_notes_and_prior_results(ensemble_results, t
     assert report_path.read_text(encoding="utf-8") == first
     assert first.count("## Ensemble Model Comparison\n") == 1
     assert first.count("## Cross-Validation and Overfitting\n") == 1
+
+
+@pytest.fixture(scope="module")
+def tuned_results(ensemble_results):
+    models, _, (X_train, _, y_train, _), _ = ensemble_results
+    fits = []
+    with pytest.MonkeyPatch.context() as patch:
+        for search_class in [train.GridSearchCV, train.RandomizedSearchCV]:
+            original_fit = search_class.fit
+
+            def checked_fit(search, X, y, original_fit=original_fit, **kwargs):
+                pd.testing.assert_frame_equal(X, X_train)
+                pd.testing.assert_series_equal(y, y_train)
+                assert search.cv is train.CROSS_VALIDATION
+                assert search.scoring == "roc_auc" and search.n_jobs == 1
+                assert search.estimator.n_jobs == 1 and search.estimator.random_state == 42
+                fits.append(type(search).__name__)
+                return original_fit(search, X, y, **kwargs)
+
+            patch.setattr(search_class, "fit", checked_fit)
+        searches = train.tune_models(models, X_train, y_train)
+    assert fits == ["GridSearchCV", "RandomizedSearchCV"]
+    return searches
+
+
+def test_searches_evaluate_requested_combinations_and_valid_predictions(tuned_results, ensemble_results):
+    _, _, (_, X_test, _, y_test), _ = ensemble_results
+    for name, expected_count in [("Random Forest", 9), ("XGBoost", 12)]:
+        search = tuned_results[name]
+        assert len(search.cv_results_["params"]) == expected_count
+        assert search.best_score_ == max(search.cv_results_["mean_test_score"])
+        assert search.refit
+        probabilities = search.best_estimator_.predict_proba(X_test)
+        assert np.isfinite(probabilities).all()
+        assert ((probabilities >= 0) & (probabilities <= 1)).all()
+        np.testing.assert_allclose(probabilities.sum(axis=1), 1, atol=1e-7)
+        metrics, matrix = train.evaluate_model(search.best_estimator_, X_test, y_test)
+        assert matrix.to_numpy().sum() == len(y_test)
+        assert all(0 <= value <= 1 for value in metrics.values())
+    assert tuned_results["XGBoost"].random_state == 42
+    assert tuned_results["XGBoost"].n_iter == 12
+
+
+def test_selection_uses_cv_and_saved_models_load(ensemble_results, tuned_results, tmp_path):
+    models, comparison, (_, X_test, _, _), _ = ensemble_results
+    names = train.save_selected_models(models, comparison, tuned_results, tmp_path)
+    assert names == (comparison["CV ROC AUC mean"].idxmax(),
+                     max(tuned_results, key=lambda name: tuned_results[name].best_score_))
+    expected_models = [models[names[0]], tuned_results[names[1]].best_estimator_]
+    for version, expected in enumerate(expected_models, start=1):
+        for directory in [tmp_path, ROOT / "models"]:
+            loaded = joblib.load(directory / f"model_v{version}.pkl")
+            np.testing.assert_allclose(loaded.predict_proba(X_test), expected.predict_proba(X_test))
+            assert list(loaded.feature_names_in_) == X_test.columns.tolist()
+
+    conflicting_scores = pd.DataFrame({"CV ROC AUC mean": [0.8, 0.7, 0.6],
+                                        "Test ROC AUC": [0.1, 0.2, 0.99]}, index=models)
+    searches = {name: SimpleNamespace(best_score_=score, best_estimator_=models[name])
+                for name, score in [("Random Forest", 0.9), ("XGBoost", 0.8)]}
+    assert train.save_selected_models(models, conflicting_scores, searches, tmp_path) == (
+        "Logistic Regression", "Random Forest")
+
+
+def test_tuning_report_preserves_previous_sections(ensemble_results, tuned_results, tmp_path):
+    models, comparison, (_, X_test, _, y_test), _ = ensemble_results
+    names = train.save_selected_models(models, comparison, tuned_results, tmp_path)
+    report_path = tmp_path / "modelling_report.md"
+    previous = "# Modelling report\n\n## Ensemble Model Comparison\n\nKeep comparisons.\n\n## Notes\n\nKeep notes.\n"
+    report_path.write_text(previous, encoding="utf-8")
+    train.write_tuning_report(tuned_results, X_test, y_test, *names, comparison, report_path)
+    first = report_path.read_text(encoding="utf-8")
+    train.write_tuning_report(tuned_results, X_test, y_test, *names, comparison, report_path)
+    assert first.startswith(previous)
+    assert report_path.read_text(encoding="utf-8") == first
+    assert first.count("## Hyperparameter Tuning\n") == 1
+    assert first.count("## Champion Model Selection\n") == 1

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. Part A is complete: repository setup, synthetic data verification, audit, EDA, data cleaning, and feature engineering. Part B Tasks 1-3 add customer segmentation, a reusable train-test split, and baseline/logistic-regression evaluation. Tasks B4-B9 and Parts C-F remain pending.
+Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. Part A is complete: repository setup, synthetic data verification, audit, EDA, data cleaning, and feature engineering. Part B Tasks 1-5 add customer segmentation, a shared train-test split, model comparison, and training-only hyperparameter tuning. Tasks B6-B9 and Parts C-F remain pending.
 
 ## Setup
 
@@ -58,7 +58,7 @@ Cleaning produces 4,000 rows and 22 columns, with zero missing values and unique
 
 The initial Part A verification passed 21 tests. At verification, `main` had five descriptive commits; the final requirement of at least 15 descriptive commits across Parts A to F remains outstanding for later work. No commits or timestamps were fabricated, and verification did not create a commit or push.
 
-Part B writes `customer_segments.csv`, `orders_model.csv`, and `models/segmenter.pkl`; [the modelling report](docs/modelling_report.md) contains the actual clustering, split, baseline, and logistic-regression results. Prediction is intended after delivery but before a refund complaint. Segmentation uses the whole customer dataset as required by the assignment, while the logistic-regression scaler is fitted only on training orders.
+Part B writes `customer_segments.csv`, `orders_model.csv`, `models/segmenter.pkl`, `models/model_v1.pkl` (best untuned model), and `models/model_v2.pkl` (tuned champion). [The modelling report](docs/modelling_report.md) records the clustering, split, cross-validation, and tuning results. Model selection uses training CV ROC AUC; test scores do not choose the saved models. Prediction is intended after delivery but before a refund complaint. Segmentation uses the whole customer dataset as required by the assignment, while predictive preprocessing is fitted only on training orders, separately inside each CV fold. Searches use training data only and run with one worker.
 
 ## Repository layout
 
@@ -69,12 +69,12 @@ Part B writes `customer_segments.csv`, `orders_model.csv`, and `models/segmenter
 | `src/eda.py` | Raw-data summaries, outliers, correlations, and refund rates. |
 | `src/features.py` | Reusable feature engineering and CSV output. |
 | `src/segments.py` | Unique-customer clustering, profiles, and saved segmenter. |
-| `src/train.py` | Shared stratified split, baseline, and logistic-regression evaluation. |
+| `src/train.py` | Shared stratified split, model comparison, cross-validation, and tuning. |
 | `data/raw/` | Only `orders.csv`, `tickets.csv`, and `policies.md`. |
 | `data/processed/` | Cleaned orders, engineered features, customer segments, and modelling orders. |
 | `docs/` | Audit, EDA findings, and later-stage report placeholders. |
-| `tests/` | Data, EDA, and feature verification tests. |
-| `models/` | Fitted segmenter and artifact registry. |
+| `tests/` | Data, feature, segmentation, and model verification tests. |
+| `models/` | Fitted segmenter, saved classifiers, and artifact registry. |
 | `notebooks/`, `prompts/` | Existing project directories for later stages. |
 | `app.py` and other `src/` modules | Existing placeholders for later tasks. |
 
@@ -84,5 +84,5 @@ Part B writes `customer_segments.csv`, `orders_model.csv`, and `models/segmenter
 - NumPy: 2.5.5
 - pandas: 3.1.2
 - tabulate: 0.10.0; pytest: 9.2.0 (pinned in `requirements.txt`)
-- scikit-learn: 1.9.1; all required transitive dependencies are also pinned in `requirements.txt`.
-- Implementation status: Part A and Part B Tasks 1-3 complete; Tasks B4-B9 and Parts C-F pending.
+- scikit-learn: 1.9.1; XGBoost: 3.4.1; all required transitive dependencies are also pinned in `requirements.txt`.
+- Implementation status: Part A and Part B Tasks 1-5 complete; Tasks B6-B9 and Parts C-F pending.
