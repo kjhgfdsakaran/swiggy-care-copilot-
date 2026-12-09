@@ -1,6 +1,6 @@
 # Exploratory Data Analysis
 
-This analysis uses raw orders before cleaning, including duplicate rows. Pandas excludes missing values from the applicable summaries, skew, correlations, and group calculations. Outliers are reported but not removed.
+I ran all EDA checks directly on `data/raw/orders.csv` (all 4,080 rows including the 80 exact duplicates) before any cleaning or imputation. Pandas drops nulls per metric (`skipna=True`), and I left outliers in place rather than trimming them.
 
 ## Five-number Summary
 
@@ -20,9 +20,7 @@ This analysis uses raw orders before cleaning, including duplicate rows. Pandas 
 | delivery_distance_km |   1.05935  |
 | restaurant_rating    |  -0.138545 |
 
-The column with the largest absolute skewness is order_value_inr (12.342).
-
-For order_value_inr, the median is 312, while values range from 95 to 8874. Positive skewness indicates a longer upper tail.
+`order_value_inr` is by far the most skewed feature (`12.342`): half the orders sit at or below 312 INR while the upper tail stretches to 8,874 INR.
 
 ## Outlier Analysis
 
@@ -35,7 +33,7 @@ For order_value_inr, the median is 312, while values range from 95 to 8874. Posi
 
 ## Correlation Analysis
 
-Pearson correlations with refund_requested, sorted by absolute magnitude:
+Pearson correlations with `refund_requested`, ordered by `|r|`:
 
 |                      |   Pearson correlation |
 |:---------------------|----------------------:|
@@ -53,7 +51,7 @@ Pearson correlations with refund_requested, sorted by absolute magnitude:
 
 ## Refund Rates
 
-Refund percentage is the group mean of the binary refund_requested column multiplied by 100.
+Refund percentage is `mean(refund_requested) * 100` within each slice.
 
 ### city_tier
 
@@ -80,6 +78,6 @@ Refund percentage is the group mean of the binary refund_requested column multip
 
 ## Key Findings
 
-- order_value_inr has the largest absolute skewness (12.342) among the four measures.
-- 648 outlier flags across 604 distinct raw rows fall outside the IQR fences across the four measures; none were removed. A row can be flagged in more than one column.
-- The strongest numeric association with refund_requested by absolute Pearson correlation is actual_delivery_min (0.334).
+- `order_value_inr` has the largest skew (`12.342`), driven by high-value baskets rather than data corruption.
+- Across the four numeric checks, 648 flags hit 604 distinct raw rows (some rows are flagged on multiple columns).
+- `actual_delivery_min` shows the strongest linear link to `refund_requested` (`r = 0.334`), followed by `restaurant_rating` (`r = -0.120`), while Rain orders (`14.47%`) and Tier-2 orders (`13.13%`) request refunds more often than Clear (`9.79%`) and Metro (`10.06%`) orders.

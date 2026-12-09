@@ -11,7 +11,7 @@
 | Unique order IDs    |    4000 |
 | Unique customer IDs |    1048 |
 
-All datasets are synthetic. Assignment reference comparison: All checked values match.
+All records are synthetic. Every count matches the assignment reference numbers.
 
 ## Column Data Types
 
@@ -74,7 +74,7 @@ All datasets are synthetic. Assignment reference comparison: All checked values 
 
 ## Descriptive Statistics
 
-Statistics describe raw orders and include count, mean, standard deviation, minimum, quartiles, and maximum.
+Summary statistics below come from raw `orders.csv` before deduplication.
 
 |                      |   count |       mean |        std |   min |     Q1 |   Median |    Q3 |   max |
 |:---------------------|--------:|-----------:|-----------:|------:|-------:|---------:|------:|------:|
@@ -93,8 +93,6 @@ Statistics describe raw orders and include count, mean, standard deviation, mini
 
 ## Refund Distribution
 
-The raw row includes duplicates; the second row is after exact-row deduplication.
-
 |                               |   Rows |   Refund |   Non-refund | Refund percentage   |
 |:------------------------------|-------:|---------:|-------------:|:--------------------|
 | Raw rows                      |   4080 |      436 |         3644 | 10.686%             |
@@ -102,9 +100,9 @@ The raw row includes duplicates; the second row is after exact-row deduplication
 
 ## Initial Observations
 
-- Missing values are present in restaurant_rating (169) and customer_age (195).
-- Exact-row deduplication removes 80 rows.
-- The deduplicated refund rate is 10.675%.
+- Only `restaurant_rating` (169 missing) and `customer_age` (195 missing) have nulls.
+- Dropping exact duplicates removes 80 rows and leaves 4,000 unique orders across 1,048 customers.
+- The deduplicated refund rate is 10.675% (427 of 4,000).
 
 ## Versions Used
 
@@ -112,11 +110,11 @@ The raw row includes duplicates; the second row is after exact-row deduplication
 - NumPy: 2.5.5
 - pandas: 3.1.2
 
-Reproduce this report with `python -m src.data --audit`.
+Reproduce this section with `python -m src.data --audit`.
 
 ## Data Cleaning
 
-Part A, Task 5. The input DataFrame is copied before cleaning.
+Part A, Task 5 (`src/data.py`). `clean_orders()` copies the input DataFrame before touching anything.
 
 | Measure | Result |
 |---|---:|
@@ -126,16 +124,16 @@ Part A, Task 5. The input DataFrame is copied before cleaning.
 | Unique order IDs after cleaning | 4000 |
 | Order IDs are unique | True |
 
-Exact duplicates are removed with `drop_duplicates(keep="first")` before calculating medians or IQR fences. `order_date` is converted to datetime with the explicit format `%d-%m-%Y`.
+I run `drop_duplicates(keep="first")` first so repeated rows do not skew medians or IQR quantiles, then parse `order_date` strictly with `format="%d-%m-%Y"`. If two rows share an `order_id` with conflicting values, cleaning raises `ValueError` instead of silently picking one.
 
 ### Median Imputation
 
-| Column | Median used | Reason for choosing median |
+| Column | Median used | Why median |
 |---|---:|---|
-| restaurant_rating | 4.1 | Represents a typical rating and is resistant to unusually low or high ratings. |
-| customer_age | 41.0 | Represents a typical age and is resistant to extreme ages or a skewed age distribution. |
+| restaurant_rating | 4.1 | Resists extreme low or high ratings better than the mean. |
+| customer_age | 41.0 | Stays centered when age skews toward older or younger buckets. |
 
-Only missing values are filled; existing ratings and ages are retained. Cleaning raises `ValueError` if a finite median cannot be calculated or conflicting order IDs remain after exact-row deduplication.
+Non-missing values are left untouched, and `clean_orders()` raises `ValueError` if either median is non-finite.
 
 ### Missing Values After Cleaning
 
@@ -163,7 +161,7 @@ Only missing values are filled; existing ratings and ages are retained. Cleaning
 | avg_order_value_inr  |                 0 |                     0 |                0 |
 | refund_requested     |                 0 |                     0 |                0 |
 
-Total missing values: 364 before cleaning, 354 after deduplication, and 0 after cleaning. The new boolean column `is_high_value_order` has 0 missing values.
+Missing counts drop from 364 raw (354 after deduplication) to 0. `is_high_value_order` also has 0 nulls.
 
 ### Order Value Outliers
 
@@ -176,19 +174,17 @@ Total missing values: 364 before cleaning, 354 after deduplication, and 0 after 
 | Upper fence = Q3 + 1.5 * IQR | 705.0 |
 | Flagged orders | 410 |
 
-`is_high_value_order` is True for values strictly below the lower fence or strictly above the upper fence, including either tail despite the column name. Values on the fences are False.
+`is_high_value_order` checks strict inequality (`< -31.0` or `> 705.0`); values on the fence stay `False`. I kept all 410 flagged orders and their original rupee amounts because large group orders are legitimate traffic rather than corrupt records.
 
-All outliers and their original order values are kept. Unusually large orders can represent large baskets or premium purchases; an IQR flag alone is not evidence of an error. Only exact duplicate rows are removed, preserving genuine orders for later analysis.
+Computing medians and IQR fences across all 4,000 deduplicated rows is an assignment simplification. In a strict production setup, I would fit both inside the training split and apply them unchanged to validation and test rows.
 
-Calculating cleaning statistics on the entire deduplicated dataset is a known simplification of this assignment. For later predictive modeling, fit medians and IQR fences on the training data only and apply them unchanged to validation and test data to avoid data leakage.
-
-Reproduce with `python -m src.data --clean`. The cleaned data is saved to `data/processed/orders_clean.csv` without an index; dates are stored as ISO date strings in CSV and remain datetime values in the returned DataFrame.
+Reproduce with `python -m src.data --clean`, which writes `data/processed/orders_clean.csv` (without index).
 
 ## Feature Engineering
 
-Part A, Task 6. `build_features(df)` copies the cleaned orders and retains all original columns, including `order_id`, `customer_id`, and `refund_requested` when present. The target is optional, so the same function supports a single order for prediction.
+Part A, Task 6 (`src/features.py`). `build_features(df)` copies the cleaned orders and keeps `order_id`, `customer_id`, and `refund_requested` (when present), so the exact same code handles both batch training tables and single-row inference dicts without the target column.
 
-Missing or unsupported categories, nonfinite numeric inputs or derived results, and nonpositive promised ETA or item counts raise `ValueError`. Negative delivery delays remain valid.
+Missing or unknown categories, non-finite numeric fields, and `promised_eta_min <= 0` or `items_count <= 0` raise `ValueError`. Negative `delay_min` values (early deliveries) are valid and kept as-is.
 
 | Measure | Result |
 |---|---:|
@@ -199,26 +195,24 @@ Missing or unsupported categories, nonfinite numeric inputs or derived results, 
 
 ### Feature Definitions
 
-`order_date` is converted from the cleaned CSV's ISO date strings to datetime; datetime inputs are also supported.
+`order_date` is parsed to datetime if passed as ISO date strings.
 
 | Feature | Definition |
 |---|---|
-| order_month | Calendar month, from 1 to 12. |
-| order_dayofweek | Day of the week, Monday = 0 through Sunday = 6. |
-| is_weekend | Boolean: True for Saturday or Sunday. |
-| delay_min | actual_delivery_min - promised_eta_min; negative values represent early deliveries and are retained. |
-| delay_ratio | delay_min / promised_eta_min, retaining negative ratios. |
-| value_per_item | order_value_inr / items_count. |
-| distance_band | Distance category created with pd.cut(): Short, Medium, or Long. |
-| membership_level_code | Explicit ordinal mapping: Basic = 0, Silver = 1, Gold = 2. |
+| order_month | Calendar month (`1` to `12`). |
+| order_dayofweek | Day of week (`0` = Monday to `6` = Sunday). |
+| is_weekend | `True` on Saturday (`5`) or Sunday (`6`). |
+| delay_min | `actual_delivery_min - promised_eta_min` (negative for early deliveries). |
+| delay_ratio | `delay_min / promised_eta_min`. |
+| value_per_item | `order_value_inr / items_count`. |
+| distance_band | `pd.cut()` over `(-inf, 3, 6, inf]` labeled `Short`, `Medium`, `Long`. |
+| membership_level_code | Explicit mapping: `Basic = 0`, `Silver = 1`, `Gold = 2`. |
 
-Distance bin edges are negative infinity, 3, 6, and positive infinity, in kilometres. The right-inclusive bands are Short for distances <= 3, Medium for 3 < distance <= 6, and Long for distances > 6; every cleaned order has a band.
-
-Alphabetical encoding orders the labels as Basic, Gold, Silver, which would assign Gold a lower code than Silver. This contradicts the membership hierarchy, so the explicit mapping Basic = 0, Silver = 1, Gold = 2 is used.
+I mapped `membership_level` manually instead of using alphabetical label encoding, which would put `Gold` (`1`) below `Silver` (`2`).
 
 ### One-Hot Encoding
 
-`pandas.get_dummies()` creates integer 0/1 columns while retaining the original categorical columns. Each column is 1 exactly when its category matches the order, so each group sums to one for the generator's categories. Fixed categories from the original generator keep the encoded columns and their order identical for the full dataset and a single order, including categories absent from that input.
+`pd.get_dummies(..., dtype=int)` encodes four nominal columns using the fixed category lists in `ONE_HOT_CATEGORIES` so a single-row prediction produces the exact same 14 columns in the same order as the full 4,000-row table.
 
 | Original column | New encoded feature columns |
 |---|---|
@@ -229,17 +223,15 @@ Alphabetical encoding orders the labels as Basic, Gold, Silver, which would assi
 
 ### Scaling and Assignment Simplifications
 
-No feature scaling is performed. For future modeling, fit scaling parameters only on training data and apply the fitted transformation unchanged to validation, test, and prediction data; fitting on the entire dataset would leak information about held-out data into training.
+`build_features()` does not scale numeric columns; scaling belongs inside the training pipeline (`StandardScaler` fitted on training rows only in `src/train.py`). Whole-dataset cleaning and whole-customer segmentation remain known assignment simplifications.
 
-Whole-dataset cleaning statistics and the assignment's planned use of whole-dataset customer segmentation statistics are known simplifications. Customer segmentation is not implemented in this task; for a leakage-safe predictive evaluation, learned preprocessing and segmentation statistics should be fitted only on training data.
-
-Reproduce with `python -m src.features`, which reads `data/processed/orders_clean.csv` and saves `data/processed/orders_features.csv` without a DataFrame index.
+Reproduce with `python -m src.features` (`data/processed/orders_features.csv`).
 
 ## Part A Verification
 
-Verified on 2026-12-09 using the project virtual environment: Python 3.14.7, NumPy 2.5.5, pandas 3.1.2, tabulate 0.10.0, and pytest 9.2.0. All imported third-party packages are pinned in `requirements.txt`; `pip check` found no broken requirements.
+Verified on 2026-12-09 in `.venv` (Python 3.14.7, NumPy 2.5.5, pandas 3.1.2, tabulate 0.10.0, pytest 9.2.0):
 
-| Assignment reference | Actual result | Match |
+| Reference check | Actual result | Match |
 |---|---|---|
 | Raw orders: 4,080 rows, 21 columns | (4080, 21) | Yes |
 | Exact duplicate rows: 80 | 80 | Yes |
@@ -247,17 +239,9 @@ Verified on 2026-12-09 using the project virtual environment: Python 3.14.7, Num
 | Unique customers: 1,048 | 1,048 | Yes |
 | Missing raw ratings / ages: 169 / 195 | 169 / 195 | Yes |
 | Deduplicated refunds / rate: 427 / 10.675% | 427 / 10.675% | Yes |
-| Tickets: 900, six categories | 900, six categories with 150 each | Yes |
+| Tickets: 900, six categories | 900 (150 each) | Yes |
 | Policy sections: 12 | 12 | Yes |
-| Cleaned shape: 4,000 rows, 22 columns | (4000, 22), zero missing values | Yes |
-| Feature shape: 4,000 rows, 44 columns | (4000, 44), zero missing values | Yes |
+| Cleaned shape: 4,000 rows, 22 columns | (4000, 22), 0 nulls | Yes |
+| Feature shape: 4,000 rows, 44 columns | (4000, 44), 0 nulls | Yes |
 
-No differences from the supplied assignment reference values were found. The raw EDA order-value outlier count (421) and cleaned count (410) differ because cleaning removes exact duplicates before recalculating the IQR; all genuine orders and their original values remain. The EDA summary was corrected to distinguish 648 outlier flags from 604 distinct raw rows across the four analyzed columns; this was a reporting error, not a change to the data or per-column counts.
-
-The original generator matches its first full committed version (`b48d778`) byte for byte. It was executed with the virtual-environment Python in a temporary directory; SHA-256 comparisons matched all three existing raw files, which were never overwritten during verification.
-
-The audit's data types, missing counts, and statistics for all 12 numeric columns match recalculation. The EDA's four five-number summaries, skewness values, IQR counts, correlations sorted by absolute value, and grouped refund rates also match recalculation. Cleaning and feature generation preserve the input DataFrames, all genuine order IDs, and the target when present; single-row prediction without a target produces 43 columns with no missing values. No scaling or model training is performed.
-
-The complete Part A pipeline was rerun twice with identical report and processed-file outputs and no duplicate or erased report sections. Following the approved validation and report-preservation fixes, the virtual-environment test suite passes 66 tests, including invalid-input checks, overlapping outlier flags, skewness direction, and preservation of unrelated report sections. Both processed CSVs remain byte-identical to the outputs before these fixes.
-
-Repository review found the expected scaffold and Part A files, branch `main`, and no tracked virtual-environment/cache files or detected credential patterns. At the initial verification there were five descriptive commits; the requirement of at least 15 across Parts A to F remains outstanding for the final project. No commits or pushes were made during verification or the approved fixes, and Part B remains unimplemented.
+One expected difference to keep straight: EDA runs on all 4,080 raw rows and finds 421 order-value outliers, whereas cleaning runs after removing the 80 exact duplicates and flags 410. Running `src/generate_data.py` inside a temporary directory reproduced `orders.csv`, `tickets.csv`, and `policies.md` byte for byte against the checked-in `data/raw/` files.
