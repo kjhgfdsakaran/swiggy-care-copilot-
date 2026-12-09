@@ -82,3 +82,44 @@ The manual formula uses relative term frequency and unsmoothed `ln(N / df)`, wit
 | app_or_account        | 150.000000 |    16.666667 |
 
 The dataset is balanced: every category has the same number of tickets. These are the actual supplied counts; no resampling or class reweighting changes the distribution.
+
+## Train-Test Split
+
+One reusable `train_test_split(test_size=0.2, random_state=42, stratify=category)` gives 720 training and 180 testing tickets. Both classifiers use these exact row indices; original ticket IDs and text remain available for error analysis.
+
+| category              |   Training |   Testing |
+|:----------------------|-----------:|----------:|
+| late_delivery         |        120 |        30 |
+| wrong_or_missing_item |        120 |        30 |
+| payment_failure       |        120 |        30 |
+| refund_status         |        120 |        30 |
+| food_quality          |        120 |        30 |
+| app_or_account        |        120 |        30 |
+
+## TF-IDF Logistic Regression
+
+A Pipeline fits a new TfidfVectorizer and LogisticRegression (`random_state=42`, `max_iter=2000`, default L2 regularization) only on preprocessed training tickets. The complete-corpus descriptive vectorizers are not reused. No test-based tuning is performed.
+
+Test macro-F1: **0.950050**. The assignment's 0.85 minimum is met.
+
+|                       |   precision |   recall |   f1-score |   support |
+|:----------------------|------------:|---------:|-----------:|----------:|
+| late_delivery         |    0.935484 | 0.966667 |   0.950820 | 30.000000 |
+| wrong_or_missing_item |    0.935484 | 0.966667 |   0.950820 | 30.000000 |
+| payment_failure       |    0.937500 | 1.000000 |   0.967742 | 30.000000 |
+| refund_status         |    1.000000 | 0.900000 |   0.947368 | 30.000000 |
+| food_quality          |    1.000000 | 0.933333 |   0.965517 | 30.000000 |
+| app_or_account        |    0.903226 | 0.933333 |   0.918033 | 30.000000 |
+
+Confusion matrix: rows are actual categories; columns are predicted categories, in the same order throughout the report.
+
+|                       |   late_delivery |   wrong_or_missing_item |   payment_failure |   refund_status |   food_quality |   app_or_account |
+|:----------------------|----------------:|------------------------:|------------------:|----------------:|---------------:|-----------------:|
+| late_delivery         |              29 |                       0 |                 0 |               0 |              0 |                1 |
+| wrong_or_missing_item |               1 |                      29 |                 0 |               0 |              0 |                0 |
+| payment_failure       |               0 |                       0 |                30 |               0 |              0 |                0 |
+| refund_status         |               0 |                       1 |                 1 |              27 |              0 |                1 |
+| food_quality          |               0 |                       1 |                 0 |               0 |             28 |                1 |
+| app_or_account        |               1 |                       0 |                 1 |               0 |              0 |               28 |
+
+Saved pipeline: `models/ticket_tfidf_v1.pkl`. Training uses only the training vocabulary and IDF values; prediction applies `preprocess()` before the saved pipeline.

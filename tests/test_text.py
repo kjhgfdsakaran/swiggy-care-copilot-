@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import joblib
 import pandas as pd
 import pytest
 
@@ -67,3 +68,37 @@ def test_actual_six_class_distribution():
     assert counts.Tickets.sum() == len(tickets) == 900
     assert counts.Percentage.sum() == pytest.approx(100)
     assert counts.Percentage.tolist() == pytest.approx([100 / 6] * 6)
+
+
+@pytest.fixture(scope='module')
+def ticket_split():
+    tickets = pd.read_csv(ROOT / 'data/raw/tickets.csv')
+    train_indices, test_indices = text.split_tickets(tickets)
+    return tickets, train_indices, test_indices
+
+
+def test_shared_ticket_split_and_training_only_tfidf(ticket_split, monkeypatch):
+    tickets, train_indices, test_indices = ticket_split
+    assert len(train_indices) == 720 and len(test_indices) == 180
+    assert set(train_indices).isdisjoint(test_indices)
+    assert set(train_indices) | set(test_indices) == set(tickets.index)
+    assert tickets.loc[test_indices].category.value_counts().tolist() == [30] * 6
+    for first, second in zip(text.split_tickets(tickets), [train_indices, test_indices]):
+        np.testing.assert_array_equal(first, second)
+    corpus = tickets.ticket_text.map(text.preprocess)
+    real_fit = text.TfidfVectorizer.fit_transform
+
+    def checked_fit(vectorizer, documents, y=None):
+        pd.testing.assert_series_equal(documents, corpus.loc[train_indices])
+        return real_fit(vectorizer, documents, y)
+
+    monkeypatch.setattr(text.TfidfVectorizer, 'fit_transform', checked_fit)
+    model = text.train_tfidf_classifier(corpus.loc[train_indices], tickets.loc[train_indices, 'category'])
+    predictions = model.predict(corpus.loc[test_indices])
+    per_class, matrix, score = text.evaluate_tickets(tickets.loc[test_indices, 'category'], predictions)
+    assert score >= 0.85
+    assert matrix.shape == (6, 6) and matrix.sum(axis=1).eq(30).all()
+    assert per_class.index.tolist() == text.CATEGORIES
+    assert model.named_steps['classifier'].n_iter_.max() < 2000
+    saved = joblib.load(ROOT / 'models/ticket_tfidf_v1.pkl')
+    np.testing.assert_array_equal(saved.predict(corpus.loc[test_indices]), predictions)

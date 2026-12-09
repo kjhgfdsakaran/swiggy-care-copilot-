@@ -3,11 +3,16 @@
 import re
 from pathlib import Path
 
+import joblib
 import nltk
 import numpy as np
 import pandas as pd
 from nltk.stem import PorterStemmer, WordNetLemmatizer
 from sklearn.feature_extraction.text import CountVectorizer, ENGLISH_STOP_WORDS, TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import classification_report, confusion_matrix, f1_score
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
 
 from src.data import update_report
 
@@ -61,6 +66,55 @@ def class_distribution(tickets):
         raise ValueError("Tickets must have nonmissing categories from the six supported classes.")
     counts = tickets.category.value_counts().reindex(CATEGORIES, fill_value=0)
     return pd.DataFrame({"Tickets": counts, "Percentage": 100 * counts / len(tickets)})
+
+
+def split_tickets(tickets):
+    return train_test_split(tickets.index, test_size=0.2, random_state=42, stratify=tickets.category)
+
+
+def train_tfidf_classifier(train_text, train_labels):
+    model = Pipeline([
+        ("tfidf", TfidfVectorizer()),
+        ("classifier", LogisticRegression(random_state=42, max_iter=2000)),
+    ])
+    return model.fit(train_text, train_labels)
+
+
+def evaluate_tickets(actual, predicted):
+    report = classification_report(actual, predicted, labels=CATEGORIES, output_dict=True, zero_division=0)
+    per_class = pd.DataFrame(report).T.loc[CATEGORIES, ["precision", "recall", "f1-score", "support"]]
+    matrix = pd.DataFrame(confusion_matrix(actual, predicted, labels=CATEGORIES),
+                          index=CATEGORIES, columns=CATEGORIES)
+    return per_class, matrix, report["macro avg"]["f1-score"]
+
+
+def write_tfidf_report(tickets, train_indices, test_indices, metrics, report_path):
+    per_class, matrix, macro_f1 = metrics
+    counts = pd.DataFrame({"Training": tickets.loc[train_indices].category.value_counts(),
+                           "Testing": tickets.loc[test_indices].category.value_counts()}).reindex(CATEGORIES)
+    report = f"""# Text report
+
+## Train-Test Split
+
+One reusable `train_test_split(test_size=0.2, random_state=42, stratify=category)` gives {len(train_indices)} training and {len(test_indices)} testing tickets. Both classifiers use these exact row indices; original ticket IDs and text remain available for error analysis.
+
+{counts.to_markdown()}
+
+## TF-IDF Logistic Regression
+
+A Pipeline fits a new TfidfVectorizer and LogisticRegression (`random_state=42`, `max_iter=2000`, default L2 regularization) only on preprocessed training tickets. The complete-corpus descriptive vectorizers are not reused. No test-based tuning is performed.
+
+Test macro-F1: **{macro_f1:.6f}**. The assignment's 0.85 minimum is {'met' if macro_f1 >= 0.85 else 'not met'}.
+
+{per_class.to_markdown(floatfmt='.6f')}
+
+Confusion matrix: rows are actual categories; columns are predicted categories, in the same order throughout the report.
+
+{matrix.to_markdown()}
+
+Saved pipeline: `models/ticket_tfidf_v1.pkl`. Training uses only the training vocabulary and IDF values; prediction applies `preprocess()` before the saved pipeline.
+"""
+    update_report(report_path, report)
 
 
 def write_distribution_report(tickets, report_path):
@@ -166,6 +220,13 @@ def main():
     _, _, summary = describe_text_matrices(corpus)
     write_vectorization_report(tickets, corpus, summary, ROOT / "docs/text_report.md")
     write_distribution_report(tickets, ROOT / "docs/text_report.md")
+    train_indices, test_indices = split_tickets(tickets)
+    tfidf_model = train_tfidf_classifier(corpus.loc[train_indices], tickets.loc[train_indices, "category"])
+    predictions = tfidf_model.predict(corpus.loc[test_indices])
+    tfidf_metrics = evaluate_tickets(tickets.loc[test_indices, "category"], predictions)
+    joblib.dump(tfidf_model, ROOT / "models/ticket_tfidf_v1.pkl")
+    write_tfidf_report(tickets, train_indices, test_indices, tfidf_metrics, ROOT / "docs/text_report.md")
+    print(f"TF-IDF test macro-F1: {tfidf_metrics[2]:.6f}.")
     print(f"Updated {ROOT / 'docs/text_report.md'}: cleaned {len(tickets)} tickets.")
 
 
