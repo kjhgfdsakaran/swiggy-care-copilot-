@@ -1,1 +1,3 @@
-"""Prediction utilities will be implemented in a later project stage."""
+"""Cost-based risk threshold; the prediction API remains for Task B9."""
+
+RISK_THRESHOLD = 0.2

@@ -1,6 +1,7 @@
 """Train and compare refund classifiers. Run python -m src.train."""
 
 import pickle
+import re
 from pathlib import Path
 
 import joblib
@@ -135,6 +136,59 @@ def save_selected_models(models, comparison, searches, model_dir):
     joblib.dump(models[best_untuned], model_dir / "model_v1.pkl")
     joblib.dump(searches[champion_name].best_estimator_, model_dir / "model_v2.pkl")
     return best_untuned, champion_name
+
+
+def evaluate_thresholds(y_test, probabilities):
+    probabilities = np.asarray(probabilities)
+    if (probabilities.ndim != 1 or len(probabilities) != len(y_test)
+            or not np.isfinite(probabilities).all()
+            or not ((probabilities >= 0) & (probabilities <= 1)).all()):
+        raise ValueError("Refund probabilities must be finite values in [0, 1], one per test order.")
+    if len(y_test) == 0 or not np.isin(y_test, [0, 1]).all():
+        raise ValueError("Test targets must be nonempty and contain only 0 and 1.")
+    results = []
+    for threshold in [0.2, 0.3, 0.4, 0.5]:
+        predictions = probabilities >= threshold
+        tn, fp, fn, tp = confusion_matrix(y_test, predictions, labels=[0, 1]).ravel()
+        results.append({"Threshold": threshold, "TP": tp, "TN": tn, "FP": fp, "FN": fn,
+                        "Precision": precision_score(y_test, predictions, zero_division=0),
+                        "Recall": recall_score(y_test, predictions, zero_division=0),
+                        "F1": f1_score(y_test, predictions, zero_division=0),
+                        "Total cost (INR)": 15 * fp + 120 * fn})
+    comparison = pd.DataFrame(results).set_index("Threshold")
+    lowest_cost = comparison["Total cost (INR)"].min()
+    threshold = float(comparison.index[comparison["Total cost (INR)"] == lowest_cost].max())
+    return comparison, threshold
+
+
+def save_risk_threshold(threshold, predict_path):
+    predict_path = Path(predict_path)
+    source = predict_path.read_text(encoding="utf-8")
+    assignment = f"RISK_THRESHOLD = {threshold}"
+    source, replacements = re.subn(r"^RISK_THRESHOLD[ \t]*=.*$", assignment, source, flags=re.MULTILINE)
+    if not replacements:
+        source = source.rstrip() + f"\n\n{assignment}\n"
+    predict_path.write_text(source, encoding="utf-8")
+
+
+def write_threshold_report(comparison, threshold, champion_name, report_path):
+    chosen = comparison.loc[threshold]
+    report = f"""# Modelling report
+
+## Cost-Based Decision Threshold
+
+Part B, Task 6. Use the tuned **{champion_name}** champion's refund probabilities on the unchanged test orders. Predict refund risk when `probability >= threshold`, including equality. The assignment defines total cost in INR as **15 x false positives + 120 x false negatives**; true positives and true negatives add no cost under this formula.
+
+{comparison.to_markdown(floatfmt=[".1f", ".0f", ".0f", ".0f", ".0f", ".6f", ".6f", ".6f", ".0f"])}
+
+Select **RISK_THRESHOLD = {threshold}**, with the lowest total cost of **INR {int(chosen['Total cost (INR)'])}** among the four candidates. It produces {int(chosen['FP'])} false positives and {int(chosen['FN'])} false negatives. If costs tie, choose the higher threshold. This is a discrete comparison of the four assignment thresholds, not a search for the globally cheapest possible cutoff.
+
+`python -m src.train` records the calculated numeric value in `src/predict.py`, preserving its other contents. The prediction API remains for Task B9; saved models still provide probabilities and retain their ordinary `predict()` behavior unless a caller explicitly applies this threshold.
+
+Selecting this threshold using the **test set is an assignment-mandated simplification**. Subsequent metrics and the selected cost on this same test set are not an independent evaluation of the chosen threshold and may be optimistic. A production workflow would select the threshold on separate validation data or training out-of-fold predictions, then evaluate once on untouched test data. Whole-dataset cleaning and segmentation remain the earlier documented simplifications.
+"""
+    update_report(report_path, report)
+    print(f"Updated {report_path}: RISK_THRESHOLD={threshold}, cost INR {int(chosen['Total cost (INR)'])}.")
 
 
 def write_tuning_report(searches, X_test, y_test, best_untuned, champion_name, comparison, report_path):
@@ -303,6 +357,10 @@ def main():
     best_untuned, champion_name = save_selected_models(models, comparison, searches, root / "models")
     write_tuning_report(searches, X_test, y_test, best_untuned, champion_name,
                         comparison, root / "docs/modelling_report.md")
+    champion = searches[champion_name].best_estimator_
+    thresholds, threshold = evaluate_thresholds(y_test, champion.predict_proba(X_test)[:, 1])
+    save_risk_threshold(threshold, root / "src/predict.py")
+    write_threshold_report(thresholds, threshold, champion_name, root / "docs/modelling_report.md")
 
 
 if __name__ == "__main__":
