@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from src.data import read_orders
+from src.data import read_orders, update_report
 
 
 # Fixed categories from src/generate_data.py, which must not be imported or rerun.
@@ -19,6 +20,20 @@ ONE_HOT_CATEGORIES = {
 def build_features(df):
     """Return a new DataFrame with order features, with or without a target."""
     features = df.copy()
+    membership_codes = {"Basic": 0, "Silver": 1, "Gold": 2}
+    for column, values in {"membership_level": list(membership_codes), **ONE_HOT_CATEGORIES}.items():
+        if column not in features or not features[column].isin(values).all():
+            raise ValueError(f"{column} has missing or unsupported categories; expected {values}.")
+    for column in ["actual_delivery_min", "promised_eta_min", "order_value_inr",
+                   "items_count", "delivery_distance_km"]:
+        values = features.get(column)
+        if (values is None or not pd.api.types.is_numeric_dtype(values)
+                or values.isna().any() or not np.isfinite(values).all()):
+            raise ValueError(f"{column} must contain finite numeric values.")
+    for column in ["promised_eta_min", "items_count"]:
+        if (features[column] <= 0).any():
+            raise ValueError(f"{column} must be positive.")
+
     features["order_date"] = pd.to_datetime(features["order_date"])
     features["order_month"] = features["order_date"].dt.month
     features["order_dayofweek"] = features["order_date"].dt.day_of_week
@@ -27,11 +42,12 @@ def build_features(df):
     features["delay_min"] = features["actual_delivery_min"] - features["promised_eta_min"]
     features["delay_ratio"] = features["delay_min"] / features["promised_eta_min"]
     features["value_per_item"] = features["order_value_inr"] / features["items_count"]
+    if not np.isfinite(features[["delay_min", "delay_ratio", "value_per_item"]]).all().all():
+        raise ValueError("Derived features must be finite; check delivery times, value and item count.")
     features["distance_band"] = pd.cut(
         features["delivery_distance_km"], bins=[-float("inf"), 3, 6, float("inf")],
         labels=["Short", "Medium", "Long"], right=True, include_lowest=True,
     )
-    membership_codes = {"Basic": 0, "Silver": 1, "Gold": 2}
     features["membership_level_code"] = features["membership_level"].map(membership_codes)
 
     categories = features[list(ONE_HOT_CATEGORIES)].copy()
@@ -50,6 +66,8 @@ def write_feature_report(orders, features, report_path):
     section = f"""## Feature Engineering
 
 Part A, Task 6. `build_features(df)` copies the cleaned orders and retains all original columns, including `order_id`, `customer_id`, and `refund_requested` when present. The target is optional, so the same function supports a single order for prediction.
+
+Missing or unsupported categories, nonfinite numeric inputs or derived results, and nonpositive promised ETA or item counts raise `ValueError`. Negative delivery delays remain valid.
 
 | Measure | Result |
 |---|---:|
@@ -93,20 +111,18 @@ Whole-dataset cleaning statistics and the assignment's planned use of whole-data
 
 Reproduce with `python -m src.features`, which reads `data/processed/orders_clean.csv` and saves `data/processed/orders_features.csv` without a DataFrame index.
 """
-    report_path = Path(report_path)
-    existing = report_path.read_text(encoding="utf-8") if report_path.exists() else "# Data Audit\n"
-    before, _, previous = existing.partition("\n## Feature Engineering\n")
-    _, next_heading, after = previous.partition("\n## ")
-    report_path.write_text(before.rstrip() + "\n\n" + section + next_heading + after,
-                           encoding="utf-8")
-    print(section)
+    update_report(report_path, section)
+    print(f"Updated {report_path}: {features.shape[1] - orders.shape[1]} new feature columns.")
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
     orders = read_orders(root / "data/processed/orders_clean.csv")
     features = build_features(orders)
-    features.to_csv(root / "data/processed/orders_features.csv", index=False)
+    output_path = root / "data/processed/orders_features.csv"
+    features.to_csv(output_path, index=False)
+    print(f"Saved {output_path}: shape {features.shape}, "
+          f"{features.isna().sum().sum()} missing values.")
     write_feature_report(orders, features, root / "docs/data_audit.md")
 
 

@@ -1,5 +1,6 @@
 """Analyze and classify support tickets. Run python -m src.text."""
 
+import json
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -157,6 +158,96 @@ def load_ticket_network():
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()
     return model, checkpoint
+
+
+def compare_ticket_classifiers(tickets, test_indices, predictions):
+    rows = []
+    actual = tickets.loc[test_indices, "category"]
+    for name, predicted in predictions.items():
+        per_class, _, macro_f1 = evaluate_tickets(actual, predicted)
+        rows.append({"Classifier": name, "Macro-F1": macro_f1, **per_class["f1-score"].to_dict()})
+    comparison = pd.DataFrame(rows).set_index("Classifier")
+    selected = comparison["Macro-F1"].idxmax()
+    errors, seen = [], set()
+    for name in [selected, *[name for name in predictions if name != selected]]:
+        for index, predicted in zip(test_indices, predictions[name]):
+            row = tickets.loc[index]
+            if predicted == row.category or row.ticket_id in seen:
+                continue
+            cause = (f"A second complaint competes with the labelled primary issue; its vocabulary may favor {predicted}."
+                     if re.search(r"\balso\b", row.ticket_text, flags=re.IGNORECASE)
+                     else f"Overlapping vocabulary or missing context may favor {predicted} over {row.category}.")
+            errors.append({"Classifier": name, "Ticket ID": row.ticket_id, "Original text": row.ticket_text,
+                           "Actual category": row.category, "Predicted category": predicted, "Likely cause": cause})
+            seen.add(row.ticket_id)
+            if len(errors) == 5:
+                return comparison, selected, pd.DataFrame(errors)
+    return comparison, selected, pd.DataFrame(errors)
+
+
+@lru_cache(maxsize=1)
+def load_routing_classifier():
+    settings = json.loads((ROOT / "models/ticket_router.json").read_text(encoding="utf-8"))
+    name = settings["selected_model"]
+    if name == "TF-IDF Logistic Regression":
+        model = joblib.load(ROOT / "models/ticket_tfidf_v1.pkl")
+        return name, model, model.classes_
+    if name == "Sentence Embeddings MLP":
+        model, checkpoint = load_ticket_network()
+        if checkpoint["embedding_revision"] != EMBEDDING_REVISION:
+            raise ValueError("The saved network requires a different embedding revision.")
+        return name, model, checkpoint["categories"]
+    raise ValueError(f"Unsupported saved routing classifier: {name}.")
+
+
+def classify_ticket(text):
+    cleaned = clean_text(text)
+    if not cleaned:
+        raise ValueError("Ticket text must contain words after cleaning.")
+    name, model, categories = load_routing_classifier()
+    if name == "TF-IDF Logistic Regression":
+        processed = preprocess(text)
+        if not processed:
+            raise ValueError("Ticket text must contain words other than stop words.")
+        probabilities = model.predict_proba([processed])[0]
+    else:
+        probabilities = network_probabilities(model, encode_texts([cleaned]))[0]
+    chosen = int(probabilities.argmax())
+    return str(categories[chosen]), float(probabilities[chosen])
+
+
+def write_comparison_report(comparison, selected, errors, predictions, actual, report_path):
+    counts = {name: int((np.asarray(predicted) != np.asarray(actual)).sum()) for name, predicted in predictions.items()}
+    error_table = errors.to_markdown(index=False) if len(errors) else "Neither classifier misclassified a test ticket."
+    example = "my order has not arrived and it is late"
+    category, confidence = classify_ticket(example)
+    report = f"""# Text report
+
+## Classifier Comparison
+
+{comparison.to_markdown(floatfmt='.6f')}
+
+Select **{selected}** by the higher test macro-F1. Exact ties favor TF-IDF Logistic Regression, the simpler and faster option. This test-set selection is an assignment simplification: the selected classifier's test score is not an independent final performance estimate. No test-based retraining or hyperparameter changes follow this comparison.
+
+## Misclassification Analysis
+
+Actual wrong test predictions: {', '.join(f'{name}: {count}' for name, count in counts.items())}. The table contains {len(errors)} distinct test tickets, starting with errors from the selected classifier and using the other classifier only if needed. {'At least five distinct errors are available.' if len(errors) == 5 else 'Fewer than five distinct errors exist across the two classifiers; no additional errors are invented.'} Likely causes are interpretation hypotheses, not verified causal explanations.
+
+{error_table}
+
+## Selected Routing Classifier
+
+`models/ticket_router.json` records the executed selection. `classify_ticket(text)` loads and caches the saved classifier and applies its matching preprocessing; it returns `(category, confidence)` as a string and Python float. Invalid or empty input is rejected. TF-IDF confidence uses `predict_proba()`; an MLP selection would use evaluation mode and softmax. Confidence is a model score, not automatically a calibrated probability.
+
+Executed example: `{example}` -> `({category!r}, {confidence:.12f})`. This result comes from the saved classifier and is not hardcoded.
+
+## Known Limitations
+
+All tickets are synthetic, with repeated templates and some distracting second complaints; random splitting can place related wording in both sets. These results do not establish performance on real Swiggy support traffic. Whole-corpus vocabulary analysis is descriptive only; fitted classifier preprocessing uses training tickets only. The pretrained sentence encoder is frozen, and the MLP's 100 epochs were fixed before evaluating test predictions.
+
+The routing model is chosen using test macro-F1 as the assignment permits, so a fresh dataset is needed for an independent evaluation of that choice. Stemming and stop-word removal lose grammatical detail, including some negation; a single category cannot represent every issue in a multi-complaint ticket. Model caches are reused per process; restart or clear loader caches after replacing artifacts. The model and WordNet downloads live outside Git. Parts D-F are not implemented.
+"""
+    update_report(report_path, report)
 
 
 def write_network_report(embeddings, history, train_f1, metrics, report_path):
@@ -349,6 +440,15 @@ def main():
     load_ticket_network.cache_clear()
     write_network_report(embeddings, history, train_f1, network_metrics, ROOT / "docs/text_report.md")
     print(f"MLP test macro-F1: {network_metrics[2]:.6f} after {int(history.Epoch.max())} epochs.")
+    all_predictions = {"TF-IDF Logistic Regression": predictions, "Sentence Embeddings MLP": test_predictions}
+    comparison, selected, errors = compare_ticket_classifiers(tickets, test_indices, all_predictions)
+    settings = {"selected_model": selected, "selection_metric": "test macro-F1",
+                "test_macro_f1": comparison["Macro-F1"].to_dict()}
+    (ROOT / "models/ticket_router.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    load_routing_classifier.cache_clear()
+    write_comparison_report(comparison, selected, errors, all_predictions,
+                             tickets.loc[test_indices, "category"], ROOT / "docs/text_report.md")
+    print(f"Selected {selected}; analyzed {len(errors)} actual misclassified tickets.")
     print(f"Updated {ROOT / 'docs/text_report.md'}: cleaned {len(tickets)} tickets.")
 
 

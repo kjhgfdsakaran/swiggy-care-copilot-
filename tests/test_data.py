@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 import src.data as data
 from src.data import audit_orders, clean_orders, read_orders, read_tickets, write_audit_report
+from src.features import build_features, write_feature_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,3 +144,70 @@ def test_clean_command_saves_csv_and_preserves_report_on_reruns(tmp_path, monkey
     write_audit_report(ROOT / "data/raw/orders.csv", ROOT / "data/raw/tickets.csv", report_path)
     updated_report = report_path.read_text(encoding="utf-8")
     assert updated_report.endswith(first_report[first_report.index("\n## Data Cleaning\n"):] + later_notes)
+
+
+@pytest.mark.parametrize("column", ["restaurant_rating", "customer_age"])
+@pytest.mark.parametrize("value", [None, float("inf")])
+def test_clean_orders_rejects_unavailable_medians(column, value):
+    orders = read_orders(ROOT / "data/raw/orders.csv").iloc[:3].copy()
+    orders[column] = value
+    before = orders.copy(deep=True)
+    with pytest.raises(ValueError, match=f"median for {column}"):
+        clean_orders(orders)
+    pd.testing.assert_frame_equal(orders, before)
+
+
+def test_clean_orders_rejects_conflicting_ids_without_changing_input():
+    orders = read_orders(ROOT / "data/raw/orders.csv").iloc[:2].copy()
+    orders["order_id"] = "SAME_ORDER"
+    orders = pd.concat([orders, orders.iloc[[0]]], ignore_index=True)
+    before = orders.copy(deep=True)
+    with pytest.raises(ValueError, match="Conflicting order_id"):
+        clean_orders(orders)
+    pd.testing.assert_frame_equal(orders, before)
+
+
+def test_audit_preserves_features_when_cleaning_section_is_absent(tmp_path):
+    report_path = tmp_path / "audit.md"
+    notes = "## Reviewer Notes\n\nKeep this note.\n\n## Feature Engineering\n\nKeep this feature report.\n"
+    report_path.write_text("# Data Audit\n\n" + notes, encoding="utf-8")
+    write_audit_report(ROOT / "data/raw/orders.csv", ROOT / "data/raw/tickets.csv", report_path)
+    first_report = report_path.read_text(encoding="utf-8")
+    assert notes in first_report
+    write_audit_report(ROOT / "data/raw/orders.csv", ROOT / "data/raw/tickets.csv", report_path)
+    assert report_path.read_text(encoding="utf-8") == first_report
+
+
+def test_report_writers_preserve_unrelated_notes_on_repeated_runs(tmp_path):
+    report_path = tmp_path / "audit.md"
+    notes = ["Reviewer preamble.", "Overview note.", "Before cleaning note.",
+             "Cleaning note.", "Feature note.", "Final note."]
+    report = (ROOT / "docs/data_audit.md").read_text(encoding="utf-8")
+    report = report.replace("# Data Audit\n", "# Data Audit\n\nReviewer preamble.\n", 1)
+    for heading, note in [
+        ("## Column Data Types", "### Reviewer Overview\n\nOverview note."),
+        ("## Data Cleaning", "## Review Before Cleaning\n\nBefore cleaning note."),
+        ("### Median Imputation", "### Reviewer Cleaning\n\nCleaning note."),
+        ("### Feature Definitions", "### Reviewer Features\n\nFeature note."),
+    ]:
+        report = report.replace(heading + "\n", note + "\n\n" + heading + "\n", 1)
+    report += "\n## Final Review\n\nFinal note.\n"
+    report_path.write_text(report, encoding="utf-8")
+    orders = read_orders(ROOT / "data/raw/orders.csv")
+    cleaned = clean_orders(orders)
+    features = build_features(cleaned)
+    for run in range(2):
+        write_audit_report(ROOT / "data/raw/orders.csv", ROOT / "data/raw/tickets.csv", report_path)
+        data.write_cleaning_report(orders, cleaned, report_path)
+        write_feature_report(cleaned, features, report_path)
+        report = report_path.read_text(encoding="utf-8")
+        assert all(report.count(note) == 1 for note in notes)
+        headings = [line for line in report.splitlines() if line.startswith(("## ", "### "))]
+        assert len(headings) == len(set(headings))
+        assert report.index("Overview note.") < report.index("## Column Data Types")
+        assert report.index("Cleaning note.") < report.index("### Median Imputation")
+        assert report.index("Feature note.") < report.index("### Feature Definitions")
+        if run == 0:
+            first_report = report
+        else:
+            assert report == first_report

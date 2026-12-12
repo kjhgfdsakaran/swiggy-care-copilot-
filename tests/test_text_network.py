@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import joblib
 import pandas as pd
 import pytest
 import torch
@@ -73,3 +74,42 @@ def test_network_evaluation_disables_dropout_and_gradients(monkeypatch):
     monkeypatch.setattr(model, 'forward', checked_forward)
     probabilities = text.network_probabilities(model, np.zeros((2, 384), dtype=np.float32))
     assert probabilities.shape == (2, 6)
+
+
+def test_comparison_and_error_analysis_use_actual_test_predictions(network_data, tmp_path):
+    tickets, _, test_indices, embeddings = network_data
+    tfidf = joblib.load(ROOT / 'models/ticket_tfidf_v1.pkl')
+    network, checkpoint = text.load_ticket_network()
+    predictions = {
+        'TF-IDF Logistic Regression': tfidf.predict(tickets.loc[test_indices].ticket_text.map(text.preprocess)),
+        'Sentence Embeddings MLP': np.array(checkpoint['categories'])[
+            text.network_probabilities(network, embeddings[test_indices]).argmax(axis=1)],
+    }
+    comparison, selected, errors = text.compare_ticket_classifiers(tickets, test_indices, predictions)
+    assert selected == comparison['Macro-F1'].idxmax()
+    assert errors['Ticket ID'].is_unique and len(errors) == 5
+    for _, error in errors.iterrows():
+        row = tickets[tickets.ticket_id == error['Ticket ID']].iloc[0]
+        position = list(test_indices).index(row.name)
+        assert error['Predicted category'] == predictions[error.Classifier][position]
+        assert error['Predicted category'] != row.category == error['Actual category']
+        assert error['Original text'] == row.ticket_text
+    path = tmp_path / 'report.md'
+    note = '# Text report\n\n## Notes\n\nKeep this.\n'
+    path.write_text(note, encoding='utf-8')
+    text.write_comparison_report(comparison, selected, errors, predictions, tickets.loc[test_indices].category, path)
+    first = path.read_text(encoding='utf-8')
+    text.write_comparison_report(comparison, selected, errors, predictions, tickets.loc[test_indices].category, path)
+    assert path.read_text(encoding='utf-8') == first and first.startswith(note)
+
+
+def test_mlp_routing_uses_saved_label_mapping_and_eval_probabilities(network_data, monkeypatch):
+    _, _, test_indices, embeddings = network_data
+    network, checkpoint = text.load_ticket_network()
+    sample = embeddings[test_indices[:1]]
+    expected = text.network_probabilities(network, sample)[0]
+    monkeypatch.setattr(text, 'load_routing_classifier', lambda: ('Sentence Embeddings MLP', network, checkpoint['categories']))
+    monkeypatch.setattr(text, 'encode_texts', lambda texts: sample)
+    category, confidence = text.classify_ticket('a valid complaint about delivery')
+    assert category == checkpoint['categories'][expected.argmax()]
+    assert confidence == pytest.approx(float(expected.max()))

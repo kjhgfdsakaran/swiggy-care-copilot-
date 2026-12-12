@@ -135,7 +135,7 @@ Exact duplicates are removed with `drop_duplicates(keep="first")` before calcula
 | restaurant_rating | 4.1 | Represents a typical rating and is resistant to unusually low or high ratings. |
 | customer_age | 41.0 | Represents a typical age and is resistant to extreme ages or a skewed age distribution. |
 
-Only missing values are filled; existing ratings and ages are retained.
+Only missing values are filled; existing ratings and ages are retained. Cleaning raises `ValueError` if a finite median cannot be calculated or conflicting order IDs remain after exact-row deduplication.
 
 ### Missing Values After Cleaning
 
@@ -187,6 +187,8 @@ Reproduce with `python -m src.data --clean`. The cleaned data is saved to `data/
 ## Feature Engineering
 
 Part A, Task 6. `build_features(df)` copies the cleaned orders and retains all original columns, including `order_id`, `customer_id`, and `refund_requested` when present. The target is optional, so the same function supports a single order for prediction.
+
+Missing or unsupported categories, nonfinite numeric inputs or derived results, and nonpositive promised ETA or item counts raise `ValueError`. Negative delivery delays remain valid.
 
 | Measure | Result |
 |---|---:|
@@ -256,6 +258,6 @@ The original generator matches its first full committed version (`b48d778`) byte
 
 The audit's data types, missing counts, and statistics for all 12 numeric columns match recalculation. The EDA's four five-number summaries, skewness values, IQR counts, correlations sorted by absolute value, and grouped refund rates also match recalculation. Cleaning and feature generation preserve the input DataFrames, all genuine order IDs, and the target when present; single-row prediction without a target produces 43 columns with no missing values. No scaling or model training is performed.
 
-The complete Part A pipeline was rerun twice with identical report and processed-file outputs and no duplicate or erased report sections. The virtual-environment test suite passes 21 tests, including a regression test for overlapping outlier flags.
+The complete Part A pipeline was rerun twice with identical report and processed-file outputs and no duplicate or erased report sections. Following the approved validation and report-preservation fixes, the virtual-environment test suite passes 66 tests, including invalid-input checks, overlapping outlier flags, skewness direction, and preservation of unrelated report sections. Both processed CSVs remain byte-identical to the outputs before these fixes.
 
-Repository review found the expected scaffold and Part A files, branch `main`, and no tracked virtual-environment/cache files or detected credential patterns. Five descriptive commits exist at this verification; the requirement of at least 15 across Parts A to F remains outstanding for the final project. No commits or pushes were made, and Part B remains unimplemented.
+Repository review found the expected scaffold and Part A files, branch `main`, and no tracked virtual-environment/cache files or detected credential patterns. At the initial verification there were five descriptive commits; the requirement of at least 15 across Parts A to F remains outstanding for the final project. No commits or pushes were made during verification or the approved fixes, and Part B remains unimplemented.

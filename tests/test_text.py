@@ -102,3 +102,16 @@ def test_shared_ticket_split_and_training_only_tfidf(ticket_split, monkeypatch):
     assert model.named_steps['classifier'].n_iter_.max() < 2000
     saved = joblib.load(ROOT / 'models/ticket_tfidf_v1.pkl')
     np.testing.assert_array_equal(saved.predict(corpus.loc[test_indices]), predictions)
+
+
+def test_routing_example_and_cached_saved_classifier():
+    category, confidence = text.classify_ticket('my order has not arrived and it is late')
+    assert category == 'late_delivery'
+    assert isinstance(category, str) and isinstance(confidence, float) and 0 <= confidence <= 1
+    assert text.load_routing_classifier() is text.load_routing_classifier()
+
+
+@pytest.mark.parametrize('value', [None, 123, '', '   ', 'https://example.com #help @support 123', 'the and'])
+def test_routing_rejects_invalid_or_empty_input(value):
+    with pytest.raises(ValueError):
+        text.classify_ticket(value)

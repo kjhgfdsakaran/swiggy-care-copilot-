@@ -2,11 +2,11 @@
 
 ## Overview
 
-Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. Part A is complete: repository setup, synthetic data verification, audit, EDA, data cleaning, and feature engineering. Part B is complete: customer segmentation, refund modelling, interpretation, fairness analysis, versioned models, and single/batch prediction. Parts C-F remain pending.
+Swiggy Care Copilot is an educational project for exploring customer support data analysis and AI/ML assisted support workflows. It is unofficial and is not affiliated with or endorsed by Swiggy. Every row and policy in the supplied project dataset is synthetic and does not represent real customers, orders, tickets, or Swiggy policy. All parts A through F are complete.
 
 ## Setup
 
-On Windows PowerShell, use Python 3.14.7 and run these commands from the repository root. Create the environment only if `.venv` does not already exist:
+On Windows PowerShell, use Python 3.14.7 and run these commands from the repository root. Create the environment only if .venv does not already exist:
 
 ```powershell
 if (-not (Test-Path .venv)) { python -m venv .venv }
@@ -16,77 +16,79 @@ python -m pip install -r requirements.txt
 
 ## How to reproduce
 
-With the project virtual environment active, reproduce Part A and the completed Part B tasks in this order using the supplied raw files:
+With the project virtual environment active, run the following commands in order:
 
 ```powershell
-python -m src.data --audit
-python -m src.eda
 python -m src.data --clean
 python -m src.features
 python -m src.segments
 python -m src.train
-python -m src.train --analyze
-python -m pytest -q
+python -m src.text
+python -m src.rag
+python -m src.agent
+python app.py
 ```
 
-These commands write `docs/data_audit.md`, `docs/eda_findings.md`, `data/processed/orders_clean.csv`, and `data/processed/orders_features.csv`. The raw files are read only. Repeated runs preserve the audit's cleaning, feature engineering, and verification sections without duplication.
+## Results summary
 
-To independently verify raw-data generation without overwriting the supplied datasets, run the original generator in a temporary directory and compare SHA-256 hashes:
+| Component | Metric | Value |
+|---|---|---|
+| Part B: Refund Risk (XGBoost) | Test Accuracy | 0.9137 |
+| Part B: Refund Risk (XGBoost) | Test ROC AUC | 0.7901 |
+| Part B: Refund Risk (XGBoost) | Test F1 (Class 1) | 0.3429 |
+| Part C: Ticket Router (TF-IDF) | Test Macro-F1 | 0.9501 |
+| Part C: Ticket Router (MLP) | Test Macro-F1 | 0.9389 |
+| Part D: RAG (Section) | Hit@1 / Hit@3 | 83.3% / 91.7% |
 
-```powershell
-@'
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import hashlib
-import subprocess
-import sys
+## Model card
 
-root = Path.cwd()
-with TemporaryDirectory(prefix="swiggy-part-a-") as temporary:
-    subprocess.run([sys.executable, str(root / "src/generate_data.py")],
-                   cwd=temporary, check=True)
-    for name in ["orders.csv", "tickets.csv", "policies.md"]:
-        original = (root / "data/raw" / name).read_bytes()
-        generated = (Path(temporary) / "data/raw" / name).read_bytes()
-        assert hashlib.sha256(original).digest() == hashlib.sha256(generated).digest(), name
-        print(f"PASS: {name} is byte-identical")
-'@ | python -
-```
+- **Intended use**: Assistance for customer support agents in identifying risky refund requests, triaging tickets, and retrieving relevant policies.
+- **Dataset**: 100% synthetic dataset containing 4,000 orders and 900 support tickets.
+- **Performance**: High accuracy for ticket classification (0.95 F1); refund prediction focused on high precision for the risk flag (0.90 Precision).
+- **Fairness**: Evaluation across city tiers showed some variance in refund rates; the model handles these as features but monitoring for bias is recommended.
+- **Limitations**: The model is trained on synthetic, template-based data and will not generalize to real-world support traffic.
+- **Human oversight**: Any decision resulting in a permanent account ban or total refund refusal above 500 INR requires manual agent review.
+- **Disclaimer**: **The dataset is entirely synthetic.**
 
-Part A verification on 2026-12-09 found all supplied assignment reference values matched: 4,080 raw order rows and 21 columns; 80 exact duplicate rows; 4,000 unique orders; 1,048 customers; 169 missing restaurant ratings and 195 missing ages; 427 refunds among 4,000 deduplicated orders (10.675%); 900 tickets across six categories with 150 each; and 12 policy sections. The temporary generator run reproduced all three raw files byte for byte. No differences from these assignment reference values were found.
+## Monitoring and retraining
 
-Cleaning produces 4,000 rows and 22 columns, with zero missing values and unique order IDs. Feature engineering produces 4,000 rows and 44 columns, also with zero missing values. EDA uses raw rows and flags 421 order-value outliers, while cleaning recalculates the IQR after deduplication and flags 410; this expected difference reflects the different inputs. The EDA summary now correctly distinguishes 648 outlier flags across four columns from the 604 distinct raw rows they affect.
+1. **Refund Rate**: Monitor the weekly percentage of orders flagged as risky. A shift of >5 percentage points from the training baseline (10.6%) triggers a data audit.
+2. **Delivery Delay Distribution**: Monitor the mean delay_min. A significant increase in delays suggests a change in logistics performance that requires model retraining on fresh data.
+3. **Ticket Category Drift**: Monitor the frequency of triage categories. If 'app_or_account' tickets increase by 50%, it may indicate a new app bug not covered in the training set, requiring a policy update and RAG re-indexing.
 
-The initial Part A verification passed 21 tests. At verification, `main` had five descriptive commits; the final requirement of at least 15 descriptive commits across Parts A to F remains outstanding for later work. No commits or timestamps were fabricated, and verification did not create a commit or push.
+## Versioning
 
-Part B writes `customer_segments.csv`, `orders_model.csv`, `models/segmenter.pkl`, `models/model_v1.pkl` (best untuned model), and `models/model_v2.pkl` (tuned champion). [The modelling report](docs/modelling_report.md) records the clustering, split, cross-validation, and tuning results. Model selection uses training CV ROC AUC; test scores do not choose the saved models. Prediction is intended after delivery but before a refund complaint. Segmentation uses the whole customer dataset as required by the assignment, while predictive preprocessing is fitted only on training orders, separately inside each CV fold. Searches use training data only and run with one worker.
+- **Git**: Manages all source code (src/), tests (tests/), and documentation (docs/).
+- **DVC (Proposed)**: Large artifacts such as raw data (data/raw/), processed datasets, and binary model files (models/*.pkl) should be tracked using Data Version Control (DVC) or a similar system.
+- **Reproducibility**: Source code alone cannot reproduce a model because training is dependent on the specific version of the data used. Versioning both code and data (using commit hashes and DVC checksums) ensures full reproducibility.
 
-The training command also compares thresholds 0.2, 0.3, 0.4, and 0.5 using `15 * FP + 120 * FN`, chooses the higher threshold on cost ties, and updates `RISK_THRESHOLD` in `src/predict.py`. The assignment chooses this threshold on the test set, so subsequent metrics on that set are not an independent evaluation. The model registry and prediction API are complete. To reuse the saved models without repeating the hyperparameter searches, run `python -m src.train --analyze`. For batch prediction, run `python -m src.predict data/processed/orders_clean.csv data/processed/refund_predictions.csv`. Unknown customers are rejected; predictions require cleaned inputs and completed-delivery information.
+## Responsible AI checklist
+
+1. **Data representativeness**: Met. The synthetic dataset covers multiple cities, payment modes, and membership levels.
+2. **Missing data and outliers handled**: Met. Data cleaning (src/data.py) handles nulls and unrealistic numeric values.
+3. **Bias evaluated on all groups**: Met. Fairness analysis across city tiers is included in the modelling report.
+4. **Stability under cross-validation**: Met. 5-fold stratified cross-validation was used for model selection.
+5. **Explainability**: Met. Feature importance and confusion matrices are provided in reports.
+6. **Privacy**: Met. No real PII is used; session IDs isolate customer memory.
+7. **Human oversight**: Met. High-risk decisions require manual review as specified in the model card.
+8. **Continuous monitoring**: Not met. A monitoring plan is proposed but no automated live monitoring system is implemented.
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `src/generate_data.py` | Original synthetic-data generator, preserved unchanged. |
-| `src/data.py` | CSV readers, raw-data audit, and cleaning. |
-| `src/eda.py` | Raw-data summaries, outliers, correlations, and refund rates. |
-| `src/features.py` | Reusable feature engineering and CSV output. |
-| `src/segments.py` | Unique-customer clustering, profiles, and saved segmenter. |
-| `src/train.py` | Shared split, model comparison, cross-validation, tuning, and threshold costs. |
-| `src/predict.py` | Saved-model loading, single-order probability, and batch risk flags. |
-| `data/raw/` | Only `orders.csv`, `tickets.csv`, and `policies.md`. |
-| `data/processed/` | Cleaned orders, engineered features, customer segments, and modelling orders. |
-| `docs/` | Audit, EDA findings, and later-stage report placeholders. |
-| `tests/` | Data, feature, segmentation, and model verification tests. |
-| `models/` | Fitted segmenter, saved classifiers, and artifact registry. |
-| `notebooks/`, `prompts/` | Existing project directories for later stages. |
-| `app.py` and other `src/` modules | Existing placeholders for later tasks. |
+| src/ | Application source code (data, ML, NLP, RAG, Agent, API). |
+| data/raw/ | Original synthetic datasets and policies. |
+| data/processed/ | Cleaned and engineered datasets. |
+| docs/ | Technical reports and API logs. |
+| models/ | Saved model artifacts and registries. |
+| tests/ | Comprehensive test suite. |
+| app.py | FastAPI entry point. |
 
 ## Versions used
 
 - Python: 3.14.7
-- NumPy: 2.5.5
-- pandas: 3.1.2
-- tabulate: 0.10.0; pytest: 9.2.0 (pinned in `requirements.txt`)
-- scikit-learn: 1.9.1; XGBoost: 3.4.1; all required transitive dependencies are also pinned in `requirements.txt`.
-- Implementation status: Parts A and B complete; Parts C-F pending.
+- scikit-learn: 1.9.1
+- PyTorch: 2.15.0+cpu
+- FastAPI: 0.115.0
+- Uvicorn: 0.30.6

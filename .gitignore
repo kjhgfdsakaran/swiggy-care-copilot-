@@ -17,3 +17,7 @@ __pycache__/
 *.pem
 *.key
 secrets.*
+
+# Temporary benchmark outputs
+data/processed/temp_benchmark.csv
+.pytest_temp/

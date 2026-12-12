@@ -1,0 +1,8 @@
+{
+  "selected_model": "TF-IDF Logistic Regression",
+  "selection_metric": "test macro-F1",
+  "test_macro_f1": {
+    "TF-IDF Logistic Regression": 0.9500499548438923,
+    "Sentence Embeddings MLP": 0.9388885948624766
+  }
+}

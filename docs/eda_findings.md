@@ -20,9 +20,9 @@ This analysis uses raw orders before cleaning, including duplicate rows. Pandas 
 | delivery_distance_km |   1.05935  |
 | restaurant_rating    |  -0.138545 |
 
-The column with the largest absolute skewness is order_value_inr, because its absolute skewness (12.342) is greater than that of the other three columns.
+The column with the largest absolute skewness is order_value_inr (12.342).
 
-For order_value_inr, the median is 312, while values range from 95 to 8874. The much longer upper tail explains the large positive skewness.
+For order_value_inr, the median is 312, while values range from 95 to 8874. Positive skewness indicates a longer upper tail.
 
 ## Outlier Analysis
 

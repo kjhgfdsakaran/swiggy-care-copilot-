@@ -23,9 +23,17 @@ def clean_orders(df):
     """Return a cleaned copy, retaining order values and flagging IQR outliers."""
     cleaned = df.copy()
     cleaned = cleaned.drop_duplicates(keep="first")
+    if "order_id" in cleaned and cleaned["order_id"].duplicated().any():
+        raise ValueError("Conflicting order_id values remain after exact duplicate removal.")
     cleaned["order_date"] = pd.to_datetime(cleaned["order_date"], format="%d-%m-%Y")
     for column in ["restaurant_rating", "customer_age"]:
-        cleaned[column] = cleaned[column].fillna(cleaned[column].median())
+        observed = cleaned[column].dropna()
+        if observed.empty or not pd.api.types.is_numeric_dtype(observed):
+            raise ValueError(f"Cannot calculate a finite median for {column}.")
+        median = observed.median()
+        if not np.isfinite(median):
+            raise ValueError(f"Cannot calculate a finite median for {column}.")
+        cleaned[column] = cleaned[column].fillna(median)
 
     q1, q3 = cleaned["order_value_inr"].quantile([0.25, 0.75])
     iqr = q3 - q1
@@ -94,7 +102,7 @@ def update_report(report_path, report):
 
 
 def write_audit_report(orders_path, tickets_path, report_path):
-    """Write and print the data audit."""
+    """Write the data audit and print a short completion message."""
     orders, tickets = read_orders(orders_path), read_tickets(tickets_path)
     audit = audit_orders(orders)
     overview = pd.Series({
@@ -181,13 +189,9 @@ The raw row includes duplicates; the second row is after exact-row deduplication
 
 Reproduce this report with `python -m src.data --audit`.
 """
-    report_path = Path(report_path)
-    if report_path.exists():
-        existing = report_path.read_text(encoding="utf-8")
-        _, heading, cleaning = existing.partition("\n## Data Cleaning\n")
-        report += heading + cleaning
-    report_path.write_text(report, encoding="utf-8")
-    print(report)
+    update_report(report_path, report)
+    print(f"Updated {report_path}: orders {orders.shape}, tickets {tickets.shape}, "
+          f"{audit['duplicate_rows']} exact duplicates.")
 
 
 def write_cleaning_report(orders, cleaned, report_path):
@@ -222,7 +226,7 @@ Exact duplicates are removed with `drop_duplicates(keep="first")` before calcula
 | restaurant_rating | {medians['restaurant_rating']} | Represents a typical rating and is resistant to unusually low or high ratings. |
 | customer_age | {medians['customer_age']} | Represents a typical age and is resistant to extreme ages or a skewed age distribution. |
 
-Only missing values are filled; existing ratings and ages are retained.
+Only missing values are filled; existing ratings and ages are retained. Cleaning raises `ValueError` if a finite median cannot be calculated or conflicting order IDs remain after exact-row deduplication.
 
 ### Missing Values After Cleaning
 
@@ -249,13 +253,9 @@ Calculating cleaning statistics on the entire deduplicated dataset is a known si
 
 Reproduce with `python -m src.data --clean`. The cleaned data is saved to `data/processed/orders_clean.csv` without an index; dates are stored as ISO date strings in CSV and remain datetime values in the returned DataFrame.
 """
-    report_path = Path(report_path)
-    existing = report_path.read_text(encoding="utf-8") if report_path.exists() else "# Data Audit\n"
-    before, _, previous = existing.partition("\n## Data Cleaning\n")
-    _, next_heading, after = previous.partition("\n## ")
-    report_path.write_text(before.rstrip() + "\n\n" + section + next_heading + after,
-                           encoding="utf-8")
-    print(section)
+    update_report(report_path, section)
+    print(f"Updated {report_path}: removed {len(orders) - len(unique)} duplicates, "
+          f"retained {cleaned['is_high_value_order'].sum()} flagged orders.")
 
 
 def main():
@@ -274,6 +274,8 @@ def main():
         output_path = root / "data/processed/orders_clean.csv"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         cleaned.to_csv(output_path, index=False)
+        print(f"Saved {output_path}: shape {cleaned.shape}, "
+              f"{cleaned.isna().sum().sum()} missing values.")
         write_cleaning_report(orders, cleaned, report_path)
 
 

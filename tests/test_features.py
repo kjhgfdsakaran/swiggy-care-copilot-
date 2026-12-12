@@ -137,3 +137,41 @@ def test_feature_command_saves_csv_and_preserves_report_on_reruns(orders, tmp_pa
     feature_module.main()
     assert output_path.read_bytes() == first_csv
     assert report_path.read_text(encoding="utf-8") == first_report + later_notes
+
+
+@pytest.mark.parametrize("column", ["membership_level", *EXPECTED_CATEGORIES])
+@pytest.mark.parametrize("value", ["Unsupported", None])
+def test_rejects_unsupported_or_missing_categories(orders, column, value):
+    sample = orders.iloc[[0]].copy()
+    sample[column] = value
+    before = sample.copy(deep=True)
+    with pytest.raises(ValueError, match=column):
+        build_features(sample)
+    pd.testing.assert_frame_equal(sample, before)
+
+
+@pytest.mark.parametrize("column", ["actual_delivery_min", "promised_eta_min", "order_value_inr",
+                                    "items_count", "delivery_distance_km"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf"), "invalid"])
+def test_rejects_nonfinite_or_nonnumeric_inputs(orders, column, value):
+    sample = orders.iloc[[0]].copy()
+    sample[column] = value
+    with pytest.raises(ValueError, match=column):
+        build_features(sample)
+
+
+@pytest.mark.parametrize("column", ["promised_eta_min", "items_count"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_rejects_nonpositive_divisors(orders, column, value):
+    sample = orders.iloc[[0]].copy()
+    sample[column] = value
+    with pytest.raises(ValueError, match=f"{column} must be positive"):
+        build_features(sample)
+
+
+def test_rejects_nonfinite_derived_results(orders):
+    sample = orders.iloc[[0]].copy()
+    sample["order_value_inr"] = 1e308
+    sample["items_count"] = 1e-308
+    with pytest.raises(ValueError, match="Derived features must be finite"):
+        build_features(sample)

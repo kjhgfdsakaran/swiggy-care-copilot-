@@ -176,3 +176,36 @@ Evaluation uses `model.eval()` and `torch.no_grad()`, applying softmax only to o
 Recorded loss decreases from 1.727201 at epoch 10 to 0.418355 at epoch 100, indicating successful fitting of the training objective. The observed generalization gap is 0.008278; a positive gap is consistent with some overfitting, but the small synthetic test set cannot establish deployment performance. Neither epochs nor hyperparameters were selected from test performance.
 
 `models/ticket_mlp_v1.pt` stores weights, architecture, category mapping, embedding revision, random seed, learning rate, epoch count, and the recorded loss history for reproducible loading.
+
+## Classifier Comparison
+
+| Classifier                 |   Macro-F1 |   late_delivery |   wrong_or_missing_item |   payment_failure |   refund_status |   food_quality |   app_or_account |
+|:---------------------------|-----------:|----------------:|------------------------:|------------------:|----------------:|---------------:|-----------------:|
+| TF-IDF Logistic Regression |   0.950050 |        0.950820 |                0.950820 |          0.967742 |        0.947368 |       0.965517 |         0.918033 |
+| Sentence Embeddings MLP    |   0.938889 |        0.949153 |                0.933333 |          0.983607 |        0.918033 |       0.928571 |         0.920635 |
+
+Select **TF-IDF Logistic Regression** by the higher test macro-F1. Exact ties favor TF-IDF Logistic Regression, the simpler and faster option. This test-set selection is an assignment simplification: the selected classifier's test score is not an independent final performance estimate. No test-based retraining or hyperparameter changes follow this comparison.
+
+## Misclassification Analysis
+
+Actual wrong test predictions: TF-IDF Logistic Regression: 9, Sentence Embeddings MLP: 11. The table contains 5 distinct test tickets, starting with errors from the selected classifier and using the other classifier only if needed. At least five distinct errors are available. Likely causes are interpretation hypotheses, not verified causal explanations.
+
+| Classifier                 | Ticket ID   | Original text                                                                                                                                                | Actual category       | Predicted category    | Likely cause                                                                                                 |
+|:---------------------------|:------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------|:----------------------|:-------------------------------------------------------------------------------------------------------------|
+| TF-IDF Logistic Regression | T0596       | Cancelled my order last week and the money has not returned, also they packed the wrong item and forgot the extra side, this is urgent!!!                    | refund_status         | wrong_or_missing_item | A second complaint competes with the labelled primary issue; its vocabulary may favor wrong_or_missing_item. |
+| TF-IDF Logistic Regression | T0547       | refund shows processed but I have not received it in my bank, also transaction declined error but balance reduced, thanks                                    | refund_status         | payment_failure       | A second complaint competes with the labelled primary issue; its vocabulary may favor payment_failure.       |
+| TF-IDF Logistic Regression | T0514       | cancelled my order last week and the money has not returned, also the app crashes every time I open the cart, thanks order #ORD000755 @support #worstservice | refund_status         | app_or_account        | A second complaint competes with the labelled primary issue; its vocabulary may favor app_or_account.        |
+| TF-IDF Logistic Regression | T0177       | MY COLD COFFEE WAS NOT IN THE PACKAGE AT ALL, ALSO THE DELIVERY PARTNER IS TAKING FOREVER AND THE TRACKER IS STUCK order #ORD000288 @support #worstservice   | wrong_or_missing_item | late_delivery         | A second complaint competes with the labelled primary issue; its vocabulary may favor late_delivery.         |
+| TF-IDF Logistic Regression | T0744       | FOUND A HAIR IN MY BUTTER NAAN, THIS IS UNHYGIENIC, ALSO THE APP CRASHES EVERY TIME I OPEN THE CART                                                          | food_quality          | app_or_account        | A second complaint competes with the labelled primary issue; its vocabulary may favor app_or_account.        |
+
+## Selected Routing Classifier
+
+`models/ticket_router.json` records the executed selection. `classify_ticket(text)` loads and caches the saved classifier and applies its matching preprocessing; it returns `(category, confidence)` as a string and Python float. Invalid or empty input is rejected. TF-IDF confidence uses `predict_proba()`; an MLP selection would use evaluation mode and softmax. Confidence is a model score, not automatically a calibrated probability.
+
+Executed example: `my order has not arrived and it is late` -> `('late_delivery', 0.596665357271)`. This result comes from the saved classifier and is not hardcoded.
+
+## Known Limitations
+
+All tickets are synthetic, with repeated templates and some distracting second complaints; random splitting can place related wording in both sets. These results do not establish performance on real Swiggy support traffic. Whole-corpus vocabulary analysis is descriptive only; fitted classifier preprocessing uses training tickets only. The pretrained sentence encoder is frozen, and the MLP's 100 epochs were fixed before evaluating test predictions.
+
+The routing model is chosen using test macro-F1 as the assignment permits, so a fresh dataset is needed for an independent evaluation of that choice. Stemming and stop-word removal lose grammatical detail, including some negation; a single category cannot represent every issue in a multi-complaint ticket. Model caches are reused per process; restart or clear loader caches after replacing artifacts. The model and WordNet downloads live outside Git. Parts D-F are not implemented.
