@@ -1,16 +1,27 @@
+# Virtual environments
 .venv/
 venv/
 env/
 ENV/
+
+# Python cache
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Testing and development cache
 .pytest_cache/
+.pytest_temp/
+.pytest-run-*/
 .mypy_cache/
 .ruff_cache/
+
+# IDE and notebook settings
 .idea/
 .vscode/
 .ipynb_checkpoints/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
@@ -20,4 +31,3 @@ secrets.*
 
 # Temporary benchmark outputs
 data/processed/temp_benchmark.csv
-.pytest_temp/

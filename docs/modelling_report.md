@@ -255,8 +255,8 @@ Tier-2 has only 18 actual refunds, so individual outcomes can substantially chan
 
 | Version   | File         | Training data                   | Model type         | Key hyperparameters                                                                                     |   Test ROC AUC |   Test F1 | Training date   |
 |:----------|:-------------|:--------------------------------|:-------------------|:--------------------------------------------------------------------------------------------------------|---------------:|----------:|:----------------|
-| v1        | model_v1.pkl | data/processed/orders_model.csv | LogisticRegression | {'C': 1.0, 'solver': 'lbfgs', 'max_iter': 2000}                                                         |       0.790111 |  0.342857 | 2026-12-09      |
-| v2        | model_v2.pkl | data/processed/orders_model.csv | XGBClassifier      | {'n_estimators': 200, 'max_depth': 3, 'learning_rate': 0.01, 'subsample': 0.7, 'colsample_bytree': 0.7} |       0.792168 |  0.316832 | 2026-12-09      |
+| v1        | model_v1.pkl | data/processed/orders_model.csv | LogisticRegression | {'C': 1.0, 'solver': 'lbfgs', 'max_iter': 2000}                                                         |       0.790111 |  0.342857 | 2026-12-13      |
+| v2        | model_v2.pkl | data/processed/orders_model.csv | XGBClassifier      | {'n_estimators': 200, 'max_depth': 3, 'learning_rate': 0.01, 'subsample': 0.7, 'colsample_bytree': 0.7} |       0.792168 |  0.316832 | 2026-12-13      |
 
 F1 above uses the default 0.5 threshold; operational batch flags use `RISK_THRESHOLD = 0.2`. See `models/model_registry.md` and hash-linked `training_metadata.json` for provenance. Both artifacts load successfully; no model was retrained to populate this registry.
 
