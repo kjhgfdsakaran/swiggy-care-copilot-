@@ -1,8 +1,8 @@
 import re
-from src.text import classify_ticket
-from src.tools import get_order_details, check_delay_compensation, predict_refund_risk, search_policy
-from src.memory import Memory
+
 from src.llm import build_prompt, mock_llm
+from src.text import classify_ticket
+from src.tools import check_delay_compensation, get_order_details, search_policy
 
 def run_agent(message, session):
   trace = []
@@ -16,7 +16,7 @@ def run_agent(message, session):
   is_comp = any(w in message.lower() for w in ['compensation', 'refund', 'late', 'delay', 'reached', 'delivered'])
   if not order_id and is_comp:
     order_id = session.facts.get('last_order_id')
-  ticket = classify_ticket(message)
+  classify_ticket(message)
   chunks = []
   is_mem = any(w in message.lower() for w in ['remind', 'what did i', 'my name', 'which order'])
   if (v_match or (order_id and is_comp)) and not is_mem:

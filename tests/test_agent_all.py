@@ -1,7 +1,6 @@
-import pytest
-from src.tools import get_order_details, check_delay_compensation, predict_refund_risk, search_policy
-from src.memory import Memory
 from src.agent import run_agent
+from src.memory import Memory
+from src.tools import check_delay_compensation, get_order_details, predict_refund_risk, search_policy
 
 def test_tools():
   res = get_order_details("ORD000266")

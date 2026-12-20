@@ -1,12 +1,12 @@
-import time
-from src.predict import RISK_THRESHOLD
 from typing import Optional
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from src.predict import predict_one, predict_batch
+
 from src.agent import run_agent
-from src.memory import Memory
 from src.data import read_orders
+from src.memory import Memory
+from src.predict import RISK_THRESHOLD, predict_one
 from src.text import classify_ticket
 
 app = FastAPI(title='Swiggy Care Copilot API')

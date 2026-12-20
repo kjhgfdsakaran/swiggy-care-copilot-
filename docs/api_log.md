@@ -1,12 +1,12 @@
 # API Request Log
 
-This log contains real request-response pairs from the running FastAPI server. All timings are in milliseconds.
+Captured request-response payloads from the FastAPI app (`src/api.py`). All timings are in milliseconds.
 
 ## Server Startup Command
 
-`ash
+```powershell
 python app.py
-`
+```
 
 ## Request-Response Pairs
 
@@ -17,14 +17,14 @@ python app.py
 - **Response Time**: 145.47 ms
 
 **Request JSON**:
-`json
+```json
 {
   "order_id": "ORD000266"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "order_id": "ORD000266",
   "refund_probability": 0.6646566987037659,
@@ -32,7 +32,7 @@ python app.py
   "is_risky": true,
   "flag": true
 }
-`
+```
 
 ### Request 2: /predict-risk (Unknown)
 
@@ -41,18 +41,18 @@ python app.py
 - **Response Time**: 5.72 ms
 
 **Request JSON**:
-`json
+```json
 {
   "order_id": "ORD999999"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "detail": "Order not found"
 }
-`
+```
 
 ### Request 3: /predict-risk (Invalid)
 
@@ -61,18 +61,18 @@ python app.py
 - **Response Time**: 3.8 ms
 
 **Request JSON**:
-`json
+```json
 {
   "order_id": ""
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "detail": "Invalid order ID"
 }
-`
+```
 
 ### Request 4: /triage (Valid)
 
@@ -81,20 +81,20 @@ python app.py
 - **Response Time**: 15.3 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": "My order is very late."
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "message": "My order is very late.",
   "category": "Late Delivery",
   "confidence": 0.4412614407502195
 }
-`
+```
 
 ### Request 5: /triage (Valid)
 
@@ -103,20 +103,20 @@ python app.py
 - **Response Time**: 5.17 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": "How do I get a refund?"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "message": "How do I get a refund?",
   "category": "Refund Status",
   "confidence": 0.950361676605144
 }
-`
+```
 
 ### Request 6: /triage (Invalid)
 
@@ -125,18 +125,18 @@ python app.py
 - **Response Time**: 4.63 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": " "
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "detail": "Message cannot be empty"
 }
-`
+```
 
 ### Request 7: /ask (Valid)
 
@@ -145,15 +145,15 @@ python app.py
 - **Response Time**: 2743.73 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": "Hi, I am Aarav from Pune.",
   "session_id": "session_123"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "session_id": "session_123",
   "response": {
@@ -209,7 +209,7 @@ python app.py
     }
   ]
 }
-`
+```
 
 ### Request 8: /ask (Valid)
 
@@ -218,15 +218,15 @@ python app.py
 - **Response Time**: 24.91 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": "Will I get compensation for ORD000266?",
   "session_id": "session_123"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "session_id": "session_123",
   "response": {
@@ -290,7 +290,7 @@ python app.py
     }
   ]
 }
-`
+```
 
 ### Request 9: /ask (Invalid)
 
@@ -299,19 +299,19 @@ python app.py
 - **Response Time**: 3.32 ms
 
 **Request JSON**:
-`json
+```json
 {
   "message": "",
   "session_id": "session_123"
 }
-`
+```
 
 **Response JSON**:
-`json
+```json
 {
   "detail": "Message cannot be empty"
 }
-`
+```
 
 ## Batch Versus Real-Time Prediction
 
@@ -322,4 +322,4 @@ python app.py
 
 ### Explanation
 
-Real-time prediction is used during live customer interactions (e.g., /predict-risk) to provide immediate feedback. Batch prediction is used for offline processing, such as nightly risk analysis for all orders, where high throughput is more important than latency. In this project, batch prediction using pandas vectorization is significantly faster per order than individual calls.
+`predict_one()` fits live `/predict-risk` calls when a support agent checks a single delivered order (`11.17 ms` per call, mostly per-row DataFrame construction and validation overhead). `predict_batch()` runs `build_features()` and `XGBClassifier.predict_proba()` vectorized across all 4,000 rows in `34.98 ms` (`0.0087 ms` per order), making it roughly three orders of magnitude faster per order for offline scoring.

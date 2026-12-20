@@ -1,34 +1,47 @@
 # Agent Report
 
 ## 1. Agent Architecture
-Single-agent design incorporating 4 deterministic tools, rule-based reasoning, and 3 memory components.
+
+I kept the agent single-loop and deterministic (`src/agent.py`): `run_agent(message, session)` validates the message, inspects ticket intent and order IDs, routes to one of four tools (`src/tools.py`) or memory recall (`src/memory.py`), builds a prompt from `prompts/system_prompt.md`, and gets an extractive reply from `mock_llm()` (`src/llm.py`).
 
 ## 2. Tool Definitions
-- get_order_details(order_id)
-- check_delay_compensation(order_id)
-- predict_refund_risk(order_id)
-- search_policy(query)
+
+- `get_order_details(order_id)`
+- `check_delay_compensation(order_id)`
+- `predict_refund_risk(order_id)`
+- `search_policy(query)`
 
 ## 3. Agent Rule Table
-Explicit routing rules mapping intent, entities and memory to tool invocations.
+
+Routing uses explicit rules in `run_agent()`:
+- Missing or malformed `ORDxxxxxx` order references return an immediate validation message (`Expected ORD followed by 6 digits.`) without calling tools.
+- Messages mentioning `remind`, `what did i`, `my name`, or `which order` trigger `session.recall(message)` plus saved customer facts (`[MEMORY]`).
+- Messages with a valid order ID (or compensation/delay keywords referencing `session.facts['last_order_id']`) run `get_order_details()` and `check_delay_compensation()`, passing the P01 delay/compensation text to `build_prompt()`.
+- General questions fall back to `search_policy(message)` (`retrieve(query, k=3)`).
 
 ## 4. Thought, Action and Observation Trace
-All traces log structured thought, action, action_input, and observation.
+
+Each tool or memory step appends `{thought, action, action_input, observation}` to `trace`, returned alongside `answer` so callers and `/ask` logs can inspect exact tool inputs and outputs.
 
 ## 5. Input Validation
-Validates order IDs with regex and handles empty or malformed messages gracefully.
+
+Blank messages return `'Please provide a valid, non-empty message.'`, partial order IDs like `ORD00026` are rejected before lookup, and missing IDs like `ORD999999` return `'Order ORD999999 not found.'`.
 
 ## 6. Conversation Buffer
-Linear turn-by-turn history tracking.
+
+`Memory.buffer` keeps turn-by-turn `{'role', 'text'}` entries in chronological order.
 
 ## 7. Key-Facts Memory
-Extracts and preserves name, city, and last_order_id.
+
+`Memory._extract_facts()` uses regex to capture `customer_name` (`I am ...` / `My name is ...`), `customer_city` (`from ...`), and `last_order_id` (`ORD\d{6}`).
 
 ## 8. Vector Memory
-Semantic search over user turns using all-MiniLM-L6-v2 embeddings.
+
+User turns are embedded with `all-MiniLM-L6-v2` and stored in `Memory.vector_memory`; `session.recall(query, k=2)` ranks prior user turns (excluding the current turn) by cosine similarity.
 
 ## 9. Context Window Management
-Guards maximum context tokens within 150 words.
+
+`Memory.history_for_prompt()` walks backwards through `buffer` and stops once adding the next turn would exceed `MAX_CONTEXT_TOKENS = 150` words.
 
 ## 10. Twelve-Turn Conversation Transcript
 
@@ -58,6 +71,7 @@ Guards maximum context tokens within 150 words.
   - **Answer**: Policy rule applies. [MEMORY]
 
 ## 11. Scenario Evaluation
+
 | ID | Query | Answer | Delay | Comp | Status |
 |---|---|---|---|---|---|
 | 1 | ORD000266 was delivered so late, what do I get? | Order ORD000266 delay is 104 min. Compensation of  | 104 | 100 | PASS |
@@ -70,7 +84,10 @@ Guards maximum context tokens within 150 words.
 | 8 | How long does a card refund take? | P02 - Refund Timelines Approved refunds go back to | 0 | 0 | PASS |
 
 ## 12. Single Agent vs Multi-Agent
-A single agent architecture minimizes orchestration overhead and latency. A multi-agent system could specialize in fraud, logistics, and escalations when domain complexity scales.
+
+With four deterministic tools and 12 short policies, a single rule-based agent keeps latency low and avoids inter-agent handoff bugs. Splitting into separate logistics, fraud, and policy agents would only pay off if tool count or stateful escalation workflows grew significantly.
 
 ## 13. Known Limitations
-Mock LLM extractive nature limits abstractive reasoning.
+
+- Because `build_prompt()` places `[MEMORY]` lines ahead of policy chunks once history exists, `mock_llm()` picks the first `[MEMORY]` block and returns `Policy rule applies. [MEMORY]` on multi-turn follow-ups (Turns 2–12 above) instead of synthesizing an answer from both memory and the retrieved policy chunk.
+- `get_order_details()` and `predict_refund_risk()` read `data/processed/orders_clean.csv` on call, and routing relies on keyword matching rather than an intent parser.
