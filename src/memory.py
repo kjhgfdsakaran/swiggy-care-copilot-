@@ -1,7 +1,7 @@
 import re
-import numpy as np
-from src.text import encode_texts
+
 from src.rag import cosine_sim
+from src.text import encode_texts
 
 class Memory:
   MAX_CONTEXT_TOKENS=150

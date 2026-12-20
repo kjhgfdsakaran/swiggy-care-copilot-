@@ -1,14 +1,16 @@
-﻿import os
-os.environ['HF_HUB_OFFLINE'] = '1'
-os.environ['TRANSFORMERS_OFFLINE'] = '1'
 import json
-import numpy as np
+import os
 import re
 from pathlib import Path
+
+import numpy as np
+
+os.environ['HF_HUB_OFFLINE'] = '1'
+os.environ['TRANSFORMERS_OFFLINE'] = '1'
+
 from src.text import encode_texts
 
 def chunk_by_section(text):
-    import re
     chunks = []
     pattern = r'(## (P\d{2}) - ([^\n]+)\n(.*?)(?=\n## P|$))'
     matches = re.findall(pattern, text, re.DOTALL)
@@ -22,7 +24,6 @@ def chunk_by_section(text):
     return chunks
 
 def chunk_fixed_size(text, size=200):
-    import re
     sections = []
     pattern = r'(## (P\d{2}) - ([^\n]+)\n(.*?)(?=\n## P|$))'
     matches = list(re.finditer(pattern, text, re.DOTALL))

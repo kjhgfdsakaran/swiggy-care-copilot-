@@ -1,7 +1,7 @@
-﻿import pytest
-from src.rag import chunk_by_section, cosine_sim, retrieve, load_policy_store
-from src.llm import answer
 import numpy as np
+
+from src.llm import answer
+from src.rag import chunk_by_section, cosine_sim, load_policy_store, retrieve
 
 def test_cosine_sim():
     a = np.random.rand(384)
