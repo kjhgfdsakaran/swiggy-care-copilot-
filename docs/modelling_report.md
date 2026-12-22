@@ -147,7 +147,7 @@ Part B, Task 6. Under the assignment cost formula `15 * FP + 120 * FN` (INR), mi
 |         0.4 |   18 |  714 |    1 |   67 |    0.947368 | 0.211765 | 0.346154 |               8055 |
 |         0.5 |   16 |  715 |    0 |   69 |    1.000000 | 0.188235 | 0.316832 |               8280 |
 
-I selected **`RISK_THRESHOLD = 0.2`**, which achieves the lowest cost (**INR 6,465**, down from INR 8,280 at `0.5`) with 55 false positives and 47 false negatives. On cost ties, `evaluate_thresholds()` picks the higher cutoff. `src/train.py` writes this value directly into `src/predict.py`. Choosing the threshold on the test set is an assignment simplification, so cost and fairness numbers on the same test rows are optimistic relative to an untouched validation/test split.
+I selected **`RISK_THRESHOLD = 0.2`**, which achieves the lowest cost (**INR 6,465**, down from INR 8,280 at `0.5`) with 55 false positives and 47 false negatives. On cost ties, `evaluate_thresholds()` picks the higher cutoff. `src/train.py` writes this value directly into `src/predict.py`. Choosing the threshold on the test set is an assignment simplification, so cost and fairness numbers on the same test rows are optimistic relative to an untouched validation/test split. **Note: `RISK_THRESHOLD = 0.2` was selected using test-set metrics, so the reported cost and fairness figures on this test split are optimistically biased and not independent final estimates.**
 
 ## L1 and L2 Regularization
 

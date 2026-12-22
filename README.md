@@ -84,7 +84,20 @@ If you only want to re-run the Part B interpretation, fairness, and registry che
 ## Versioning and Responsible AI notes
 
 - Code, tests, and docs live in Git (`src/`, `tests/`, `docs/`). Model binaries (`models/*.pkl`, `models/*.pt`) and processed CSVs are currently committed for convenience in this repo, though in a larger project I would move them to DVC alongside commit hashes.
-- **Responsible AI checks**: Missing ratings/ages and outliers are handled explicitly (`src/data.py`), 5-fold stratified CV was used for model selection (`src/train.py`), feature importance and city-tier fairness are reported (`docs/modelling_report.md`), no real PII is present, and live monitoring remains unimplemented (documented above as a proposal).
+- **Responsible AI checks**:
+
+| # | Check | Status | File / Section Reference |
+|---|-------|--------|-------------------------|
+| 1 | Missing values handled explicitly | ✅ Met | `src/data.py` — `clean_orders()` imputes medians for `restaurant_rating` and `customer_age`; `docs/data_audit.md` §Missing values |
+| 2 | Outliers flagged not deleted | ✅ Met | `src/data.py` — `clean_orders()` adds `outlier_*` boolean columns (IQR fences), keeps all 410 flagged rows; `docs/eda_findings.md` §Outlier Analysis |
+| 3 | Stratified 5-fold CV for model selection | ✅ Met | `src/train.py` — `StratifiedKFold(n_splits=5, random_state=42)` used for LR, RF, XGBoost CV; `docs/modelling_report.md` §Cross-Validation and Overfitting |
+| 4 | Feature importance reported | ✅ Met | `docs/modelling_report.md` §Feature Importance (Gini) and §Permutation Importance |
+| 5 | City-tier fairness evaluation | ✅ Met | `docs/modelling_report.md` §Fairness Evaluation (demographic parity, recall, precision, FPR gaps for Metro vs Tier-2) |
+| 6 | No real PII in dataset | ✅ Met | `data/raw/orders.csv`, `tickets.csv`, `policies.md` are fully synthetic; `README.md` §Model card (dataset) |
+| 7 | Human oversight for high-stakes actions | ✅ Met | `README.md` §Model card (Human oversight): permanent bans and refund refusals > 500 INR require manual review |
+| 8 | Monitoring proposal documented | ✅ Met | `README.md` §Monitoring and retraining (flag rate, delay drift, ticket mix) |
+
+## Repository layout
 
 ## Repository layout
 
